@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for operations panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b111b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #243247;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334663;
+}
+
+@keyframes cascade-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.edge-flow-active {
+  animation: cascade-flow 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-flow-active,
+  .landing-line-draw,
+  .landing-node-fade,
+  .landing-signal-dash {
+    animation: none !important;
+  }
+}
+
+/* Scoped styles for the editorial light landing page */
+.cascade-landing {
+  font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+  background-color: #f5f3eb;
+  color: #292d25;
+}
+
+.cascade-landing h1,
+.cascade-landing h2,
+.cascade-landing h3,
+.cascade-landing h4,
+.cascade-landing .font-editorial {
+  font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  text-wrap: balance;
+}
+
+.cascade-landing .font-tech {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.landing-arch-grid {
+  background-image:
+    linear-gradient(to right, rgba(220, 217, 206, 0.55) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(220, 217, 206, 0.55) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+@keyframes landing-draw {
+  from {
+    stroke-dashoffset: 180;
+    opacity: 0.2;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes landing-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes landing-signal {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.landing-line-draw {
+  stroke-dasharray: 180;
+  stroke-dashoffset: 180;
+  animation: landing-draw 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.landing-node-fade {
+  opacity: 0;
+  animation: landing-fade-up 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.landing-signal-dash {
+  animation: landing-signal 2.4s linear infinite;
+}

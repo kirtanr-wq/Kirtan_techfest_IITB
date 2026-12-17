@@ -1,0 +1,90 @@
+{
+  "simulationHistory": [],
+  "incidents": [
+    {
+      "id": "INC-MXQMTAUE",
+      "reportText": "મધ્ય હોસ્પિટલ પાસેના પાણીના પમ્પિંગ સ્ટેશનને વીજળી મળી રહી નથી.",
+      "language": "gu",
+      "timestamp": "2026-12-16T21:17:46.406Z",
+      "provider": "offline_lexical_baseline",
+      "param2Available": false,
+      "param2Notice": "BharatGen Param 2 Embedding credentials (PARAM2_API_URL, PARAM2_API_KEY) are not configured. Live Param 2 calls are pending; deterministic cross-lingual lexical baseline remains active so simulation workflows operate uninterrupted.",
+      "embeddingDimensions": 128,
+      "embeddingPreview": [
+        0.6475,
+        0,
+        0.32375,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "candidates": [
+        {
+          "nodeId": "W-02",
+          "nodeCode": "P-04",
+          "nodeName": "Central Water Pumping Station P-04",
+          "category": "water",
+          "similarityScore": 0.7464,
+          "matchedTerms": [
+            "pump_station",
+            "water",
+            "hospital",
+            "central"
+          ]
+        },
+        {
+          "nodeId": "W-04",
+          "nodeCode": "W-04",
+          "nodeName": "South Zone Booster Station",
+          "category": "water",
+          "similarityScore": 0.5741,
+          "matchedTerms": [
+            "pump_station",
+            "water"
+          ]
+        },
+        {
+          "nodeId": "E-02",
+          "nodeCode": "E-02",
+          "nodeName": "Central 132kV Distribution Hub",
+          "category": "electricity",
+          "similarityScore": 0.3961,
+          "matchedTerms": [
+            "water",
+            "electricity",
+            "central"
+          ]
+        },
+        {
+          "nodeId": "H-01",
+          "nodeCode": "H-01",
+          "nodeName": "Navapur Civil General Hospital",
+          "category": "healthcare",
+          "similarityScore": 0.3959,
+          "matchedTerms": [
+            "hospital",
+            "central"
+          ]
+        },
+        {
+          "nodeId": "E-03",
+          "nodeCode": "E-03",
+          "nodeName": "East Industrial Feeder Station",
+          "category": "electricity",
+          "similarityScore": 0.3193,
+          "matchedTerms": [
+            "water",
+            "electricity"
+          ]
+        }
+      ],
+      "uncertainMatch": false,
+      "confirmedNodeId": null,
+      "confirmationStatus": "PENDING_CONFIRMATION",
+      "injectedIntoSimulation": false
+    }
+  ],
+  "experiments": []
+}

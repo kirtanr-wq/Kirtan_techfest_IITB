@@ -1,7 +1,14 @@
-import React, { useState } from 'react';
-import { BarChart3, BookOpen, CheckCircle2, Cpu } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import type { RetrievalEvaluationSummary } from '../engine/types.ts';
-import { ModuleContextBanner } from './WorkflowChrome.tsx';
+import {
+  demoHighlightClass,
+  PageDemoBar,
+  usePageDemo,
+  type PageDemoBeat,
+} from './PageDemo.tsx';
+import { PageHeader } from './WorkflowChrome.tsx';
+import { Param2AuditDashboard } from './Param2AuditDashboard.tsx';
 
 interface MethodologyEvalModuleProps {
   nodeCount: number;
@@ -14,7 +21,8 @@ export const MethodologyEvalModule: React.FC<MethodologyEvalModuleProps> = ({
   edgeCount,
   onReturnToOverview,
 }) => {
-  const [evalSummary, setEvalSummary] = useState<RetrievalEvaluationSummary | null>(null);
+  const [evalSummary, setEvalSummary] =
+    useState<RetrievalEvaluationSummary | null>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -22,7 +30,11 @@ export const MethodologyEvalModule: React.FC<MethodologyEvalModuleProps> = ({
     setEvaluating(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/field/evaluate', { method: 'POST' });
+      const res = await fetch('/api/field/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'all23' }),
+      });
       const json = (await res.json()) as {
         summary?: RetrievalEvaluationSummary;
         error?: string;
@@ -39,131 +51,246 @@ export const MethodologyEvalModule: React.FC<MethodologyEvalModuleProps> = ({
     }
   };
 
+  const demoBeats: PageDemoBeat[] = useMemo(
+    () => [
+      {
+        id: 'meth-purpose',
+        title: 'Transparent Engineering Methodology',
+        description:
+          'Methodology & Evaluation documents the exact deterministic equations, optimization objectives, and synthetic data boundaries behind every CASCADE calculation.',
+        readout: `${nodeCount} assets · ${edgeCount} directed links`,
+        highlightTarget: 'equations',
+        placement: 'bottom',
+      },
+      {
+        id: 'meth-optimization',
+        title: 'Recovery & Criticality Formulation',
+        description:
+          'Review how CASCADE weights single-node cascade loss, population impact, Brandes centrality, and marginal Essential Service Availability when sequencing repairs.',
+        readout: '100% deterministic simulation & optimization',
+        highlightTarget: 'equations',
+        placement: 'bottom',
+      },
+      {
+        id: 'meth-benchmark',
+        title: 'Live Multilingual Retrieval Evaluation',
+        description:
+          'Click Run Benchmark Evaluation to execute a real server-side BharatGen Param 2 retrieval benchmark across all 22 Indian languages plus English and inspect Precision@1, Recall@3, and MRR.',
+        readout: evalSummary
+          ? `P@1 ${evalSummary.overall.precisionAt1.toFixed(1)}% · R@3 ${evalSummary.overall.recallAt3.toFixed(1)}%`
+          : '23-language live benchmark ready',
+        highlightTarget: 'benchmark',
+        placement: 'top',
+      },
+      {
+        id: 'meth-trust',
+        title: 'Auditable Decision Support',
+        description:
+          'By separating deterministic infrastructure physics from strictly scoped Param 2 field retrieval, CASCADE keeps every urban recovery recommendation explainable and verifiable.',
+        readout: 'No black-box simulation predictions',
+        highlightTarget: 'header',
+        placement: 'bottom',
+      },
+    ],
+    [nodeCount, edgeCount, evalSummary]
+  );
+
+  const demo = usePageDemo({
+    pageId: 'methodology',
+    beats: demoBeats,
+  });
+
   return (
     <div className="space-y-6">
-      <ModuleContextBanner
-        stageLabel="RECORDS · METHODOLOGY & EVALUATION"
-        title="Mathematical Model, Assumptions & Retrieval Evaluation"
-        whatItDoes="Documents the exact cascade equations, criticality scoring weights, optimisation constraints, synthetic boundaries, and multilingual retrieval accuracy."
-        whyNeeded="Ensures engineering transparency, honest scientific disclosure, and verifiable benchmark evaluation for reviewers."
-        whatToDo="Review the deterministic mathematical formulation below and optionally run the live 18-report EN/HI/GU retrieval benchmark."
-        nextStepLabel="Return to Overview Dashboard"
-        onNextStep={onReturnToOverview}
+      <div
+        data-demo-target="header"
+        className={`rounded-md ${demoHighlightClass(
+          demo.isHighlighted('header')
+        )}`}
+      >
+        <PageHeader
+          title="Methodology & Evaluation"
+          description="Deterministic cascade equations, recovery scoring formulation, synthetic dataset boundaries, and live multilingual retrieval benchmarks."
+          onReplayDemo={demo.replayDemo}
+          demoActive={demo.isActive}
+          actions={
+            <button
+              type="button"
+              onClick={onReturnToOverview}
+              className="inline-flex items-center gap-1.5 rounded border border-[#DCD9CE] bg-[#FFFEFA] px-3 py-1.5 text-xs font-medium text-[#292D25] hover:border-[#BDB9AA] transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#77796E]" />
+              Overview
+            </button>
+          }
+        />
+      </div>
+
+      <PageDemoBar
+        pageTitle="Methodology & Evaluation"
+        purpose="Inspect the mathematical equations and live retrieval benchmarks that govern CASCADE."
+        demo={demo}
+        beats={demoBeats}
       />
 
       {/* Core Mathematical Formulation */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-2.5 text-xs">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <BookOpen className="h-4 w-4 text-cyan-400" />
-            1. Dependency Cascade Equations
-          </div>
-          <p className="leading-relaxed text-slate-400">
-            Directed graph G = (V, E) with |V| = {nodeCount} assets across 6 sectors and |E| = {edgeCount} weighted dependency links. For each dependency type d entering node v:
+      <section
+        data-demo-target="equations"
+        className={`rounded-md border border-[#DCD9CE] bg-[#FFFEFA] grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#ECEAE0] ${demoHighlightClass(
+          demo.isHighlighted('equations')
+        )}`}
+      >
+        <div className="p-5 space-y-3 text-xs">
+          <h2 className="text-sm font-medium text-[#292D25]">
+            Dependency Cascade Equations
+          </h2>
+          <p className="leading-relaxed text-[#77796E]">
+            Directed graph G = (V, E) with |V| = {nodeCount} assets across 6
+            sectors and |E| = {edgeCount} weighted dependency links. For each
+            dependency type d entering node v:
           </p>
-          <div className="rounded border border-slate-800 bg-[#080D15] p-3 font-mono text-[11px] text-cyan-300">
+          <div className="rounded border border-[#DCD9CE] bg-[#F8F6EF] p-3 font-mono text-[11px] text-[#292D25]">
             S_d(v, t) = min(1, Σ_(u→v ∈ d) w_uv · A(u, t-1)) + backup(v, t)
           </div>
-          <p className="leading-relaxed text-slate-400">
-            Node target availability combines physical health with multiplicative input satisfaction and temporal buffer inertia lag.
+          <p className="leading-relaxed text-[#77796E]">
+            Node availability combines physical health with multiplicative input
+            satisfaction and temporal buffer inertia lag.
           </p>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-2.5 text-xs">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Cpu className="h-4 w-4 text-emerald-400" />
-            2. Recovery &amp; Criticality Scoring
-          </div>
-          <p className="leading-relaxed text-slate-400">
-            Criticality weights single-node cascade loss (35%), peak population disruption (25%), impacted critical facilities (20%), Brandes betweenness centrality (10%), and path redundancy deficit (10%).
+        <div className="p-5 space-y-3 text-xs">
+          <h2 className="text-sm font-medium text-[#292D25]">
+            Recovery &amp; Criticality Scoring
+          </h2>
+          <p className="leading-relaxed text-[#77796E]">
+            Criticality weights single-node cascade loss (35%), peak population
+            disruption (25%), critical facilities impacted (20%), Brandes
+            betweenness centrality (10%), and path redundancy deficit (10%).
           </p>
-          <div className="rounded border border-slate-800 bg-[#080D15] p-3 font-mono text-[11px] text-emerald-300">
-            CASCADE = argmax_schedule Σ_t ESA(t) s.t. crews, spares, capex, road access
+          <div className="rounded border border-[#DCD9CE] bg-[#F8F6EF] p-3 font-mono text-[11px] text-[#3F6E4F]">
+            CASCADE = argmax_schedule Σ_t ESA(t) s.t. crews, spares, capex, road
+            access
           </div>
-          <p className="leading-relaxed text-slate-400">
-            Evaluates marginal Essential Service Availability (ESA) delta at every crew dispatch decision rather than naive FCFS/HDF sorting.
+          <p className="leading-relaxed text-[#77796E]">
+            Evaluates marginal Essential Service Availability (ESA) delta at
+            every dispatch decision rather than naive FCFS or HDF sorting.
           </p>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-2.5 text-xs">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <CheckCircle2 className="h-4 w-4 text-amber-400" />
-            3. Synthetic Scope &amp; Param 2 Role
-          </div>
-          <p className="leading-relaxed text-slate-400">
-            Navapur (&ldquo;synthetic Indian city dataset&rdquo;) capacities, demand profiles, and repair costs are modeled benchmarks — not live utility SCADA feeds.
+        <div className="p-5 space-y-3 text-xs">
+          <h2 className="text-sm font-medium text-[#292D25]">
+            Synthetic Scope &amp; Param 2 Role
+          </h2>
+          <p className="leading-relaxed text-[#77796E]">
+            Navapur (&ldquo;synthetic Indian city dataset&rdquo;) capacities,
+            demand profiles, and repair costs are modeled benchmarks — not live
+            utility SCADA feeds.
           </p>
-          <p className="leading-relaxed text-slate-400">
-            BharatGen Param 2 Embedding is scoped strictly to EN/HI/GU incident-to-node vector retrieval with mandatory human confirmation; simulation and optimization remain 100% deterministic.
+          <p className="leading-relaxed text-[#77796E]">
+            BharatGen Param 2 Embedding is scoped strictly to 22 Indian
+            languages + English incident-to-node vector retrieval with mandatory
+            human confirmation; simulation and optimisation remain 100%
+            deterministic.
           </p>
         </div>
-      </div>
+      </section>
 
-      {/* Live Multilingual Benchmark Verification */}
-      <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-4">
+      {/* Multilingual Retrieval Benchmark */}
+      <section
+        data-demo-target="benchmark"
+        className={`rounded-md border border-[#DCD9CE] bg-[#FFFEFA] p-5 space-y-4 ${demoHighlightClass(
+          demo.isHighlighted('benchmark')
+        )}`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100">
-              <BarChart3 className="h-4 w-4 text-cyan-400" />
-              Param 2 &amp; Lexical Retrieval Benchmark Evaluation
+            <h2 className="text-sm font-medium text-[#292D25]">
+              Multilingual Retrieval Benchmark
             </h2>
-            <p className="text-xs text-slate-400">
-              Measures Precision@1, Recall@3, MRR, and Error Rate across 18 English, Hindi, and Gujarati ground-truth incident reports
+            <p className="text-xs text-[#77796E]">
+              Precision@1, Recall@3, and MRR across all 22 Indian languages plus
+              English ground-truth incident reports via BharatGen Param 2
             </p>
           </div>
           <button
             type="button"
             onClick={() => void handleRunEvaluation()}
             disabled={evaluating}
-            className="rounded-md bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+            className="rounded bg-[#777B59] px-3.5 py-1.5 text-xs font-medium text-[#FFFEFA] hover:bg-[#63674A] disabled:opacity-50 transition-colors whitespace-nowrap"
           >
             {evaluating ? 'Running Benchmark...' : 'Run Benchmark Evaluation'}
           </button>
         </div>
 
         {errorMsg && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded border border-[#E4BEBC] bg-[#F9ECEB] px-3 py-2 text-xs text-[#A83E3B]">
             {errorMsg}
           </div>
         )}
 
         {evalSummary ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            {(['en', 'hi', 'gu'] as const).map((lang) => {
-              const m = evalSummary.byLanguage[lang];
-              return (
-                <div
-                  key={lang}
-                  className="rounded border border-slate-800 bg-[#0B111B] p-3 font-mono"
-                >
-                  <div className="font-semibold text-cyan-400">
-                    {lang.toUpperCase()} ({m.count} samples)
-                  </div>
-                  <div className="mt-1.5 space-y-0.5 text-slate-300 tabular-nums">
-                    <div>P@1: {m.precisionAt1.toFixed(1)}%</div>
-                    <div>R@3: {m.recallAt3.toFixed(1)}%</div>
-                    <div>MRR: {m.mrr.toFixed(3)}</div>
-                  </div>
-                </div>
-              );
-            })}
-            <div className="rounded border border-cyan-500/40 bg-[#0B111B] p-3 font-mono">
-              <div className="font-semibold text-emerald-400">
-                OVERALL ({evalSummary.totalSamples})
-              </div>
-              <div className="mt-1.5 space-y-0.5 text-slate-200 tabular-nums">
-                <div>P@1: {evalSummary.overall.precisionAt1.toFixed(1)}%</div>
-                <div>R@3: {evalSummary.overall.recallAt3.toFixed(1)}%</div>
-                <div>MRR: {evalSummary.overall.mrr.toFixed(3)}</div>
-              </div>
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono tabular-nums">
+              <thead>
+                <tr className="border-b border-[#DCD9CE] font-sans text-[11px] text-[#77796E]">
+                  <th className="py-2 pr-3 font-medium">Language Slice</th>
+                  <th className="py-2 pr-3 text-right font-medium">Samples</th>
+                  <th className="py-2 pr-3 text-right font-medium">P@1</th>
+                  <th className="py-2 pr-3 text-right font-medium">R@3</th>
+                  <th className="py-2 text-right font-medium">MRR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ECEAE0]">
+                {Object.entries(evalSummary.byLanguage).map(([lang, m]) => {
+                  if (!m) return null;
+                  return (
+                    <tr key={lang}>
+                      <td className="py-2 pr-3 font-semibold text-[#292D25]">
+                        {lang.toUpperCase()}
+                      </td>
+                      <td className="py-2 pr-3 text-right text-[#77796E]">
+                        {m.count}
+                      </td>
+                      <td className="py-2 pr-3 text-right text-[#3F6E4F]">
+                        {m.precisionAt1.toFixed(1)}%
+                      </td>
+                      <td className="py-2 pr-3 text-right text-[#292D25]">
+                        {m.recallAt3.toFixed(1)}%
+                      </td>
+                      <td className="py-2 text-right text-[#292D25]">
+                        {m.mrr.toFixed(3)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr className="bg-[#ECEEE4] font-semibold">
+                  <td className="py-2 pr-3 text-[#292D25]">OVERALL</td>
+                  <td className="py-2 pr-3 text-right text-[#292D25]">
+                    {evalSummary.totalSamples}
+                  </td>
+                  <td className="py-2 pr-3 text-right text-[#3F6E4F]">
+                    {evalSummary.overall.precisionAt1.toFixed(1)}%
+                  </td>
+                  <td className="py-2 pr-3 text-right text-[#292D25]">
+                    {evalSummary.overall.recallAt3.toFixed(1)}%
+                  </td>
+                  <td className="py-2 text-right text-[#292D25]">
+                    {evalSummary.overall.mrr.toFixed(3)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         ) : (
-          <div className="rounded border border-slate-800 bg-[#0B111B] px-4 py-6 text-center text-xs text-slate-400">
-            Click &ldquo;Run Benchmark Evaluation&rdquo; to compute live Precision@1, Recall@3, and MRR metrics across EN, HI, and GU test reports.
+          <div className="rounded border border-[#DCD9CE] bg-[#F8F6EF] px-4 py-6 text-center text-xs text-[#77796E]">
+            Run the benchmark to compute live Precision@1, Recall@3, and MRR
+            across all 22 Indian languages plus English.
           </div>
         )}
-      </div>
+      </section>
+
+      {/* BharatGen Param 2 — 23-Language Live Compatibility Audit */}
+      <Param2AuditDashboard />
     </div>
   );
 };

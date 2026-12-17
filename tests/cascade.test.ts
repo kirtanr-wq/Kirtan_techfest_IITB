@@ -3,7 +3,16 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DigitalTwinModule } from '../src/components/DigitalTwinModule.tsx';
+import { FieldIntelModule } from '../src/components/FieldIntelModule.tsx';
 import { OverviewDashboardModule } from '../src/components/OverviewDashboardModule.tsx';
+import { NavapurCity3D } from '../src/components/twin3d/NavapurCity3D.tsx';
+import {
+  generateContextualBlocks,
+  generateTreeSpots,
+  NAVAPUR_3D_PARCELS,
+  PARCEL_BY_NODE_ID,
+  verifyParcelNonOverlap,
+} from '../src/components/twin3d/cityPlan.ts';
 import {
   DEFAULT_CONSTRAINTS,
   DEMO_SCENARIOS,
@@ -12,12 +21,20 @@ import {
 } from '../src/engine/cityNetwork.ts';
 import { runCounterfactualAnalysis } from '../src/engine/counterfactual.ts';
 import {
+  ALL_23_LANGUAGE_BENCHMARK,
   MULTILINGUAL_BENCHMARK,
   buildNodeIndexingText,
+  buildParam2NodeProfileText,
   computeDeterministicLexicalVector,
   computeRetrievalEvaluationMetrics,
   rankCandidateNodesFromVectors,
 } from '../src/engine/fieldIntelligence.ts';
+import {
+  ENGLISH_TESTING_LANGUAGE,
+  INDIAN_SCHEDULED_LANGUAGES,
+  SUPPORTED_LANGUAGES,
+  detectReportLanguage,
+} from '../src/engine/languages.ts';
 import {
   DEFAULT_UNCERTAINTY_CONFIG,
   runMonteCarloUncertainty,
@@ -548,16 +565,13 @@ test('OVERVIEW DASHBOARD & DIGITAL TWIN — Shared authoritative state updates i
     })
   );
 
-  // TEST 1: Overview sections & all 6 sectors present
-  assert.ok(overviewHtml.includes('Overview Dashboard'));
+  // TEST 1: Streamlined City Overview sections & all 6 sectors present
+  assert.ok(overviewHtml.includes('City Overview'));
   assert.ok(overviewHtml.includes('City Resilience Score'));
-  assert.ok(overviewHtml.includes('Live Simulation Trajectory'));
+  assert.ok(overviewHtml.includes('Active Disruptions'));
+  assert.ok(overviewHtml.includes('Critical Affected Infrastructure'));
   assert.ok(overviewHtml.includes('Sector Service Levels'));
-  assert.ok(overviewHtml.includes('Quick Disaster Stress Tests'));
-  assert.ok(overviewHtml.includes('Grid Collapse'));
-  assert.ok(overviewHtml.includes('Monsoon Multi-Hazard'));
-  assert.ok(overviewHtml.includes('Multiple Critical Infrastructure Failures'));
-  assert.ok(overviewHtml.includes('Recent Simulation Activity'));
+  assert.ok(overviewHtml.includes('Page Guide'));
   for (const sector of ['Electricity', 'Water', 'Healthcare', 'Transport', 'Communication', 'Emergency Response']) {
     assert.ok(overviewHtml.includes(sector), `Missing sector ${sector}`);
   }
@@ -1247,19 +1261,39 @@ test('LANDING ROUTING & SIDEBAR — Dedicated / and /workspace routes render Lan
     assert.ok(
       workspaceHtml.indexOf('href="/"') < workspaceHtml.indexOf('WORKSPACE')
     );
-    for (const label of [
-      'Overview Dashboard',
-      'Scenario Selection',
-      'City Digital Twin',
-      'Failure Intelligence',
-      'Resilience Lab',
+    const expectedOrder = [
+      'Digital Twin',
+      'City Overview',
+      'Scenario Simulation',
       'Field Intelligence',
       'Recovery Optimisation',
       'Simulation Results',
       'Simulation History',
       'Methodology &amp; Evaluation',
+    ];
+    let prevPos = -1;
+    for (const label of expectedOrder) {
+      const pos = workspaceHtml.indexOf(label);
+      assert.ok(pos !== -1, `Missing module ${label}`);
+      assert.ok(
+        pos > prevPos,
+        `Sidebar item "${label}" appeared out of order (pos ${pos} <= prev ${prevPos})`
+      );
+      prevPos = pos;
+    }
+    // Digital Twin is the default active workspace experience on entry
+    assert.ok(
+      workspaceHtml.includes('City Digital Twin'),
+      'Expected Digital Twin to be the default active workspace view'
+    );
+    for (const removedSidebarLabel of [
+      'Failure Intelligence',
+      'Resilience Lab',
     ]) {
-      assert.ok(workspaceHtml.includes(label), `Missing module ${label}`);
+      assert.ok(
+        !workspaceHtml.includes(removedSidebarLabel),
+        `Redundant sidebar item should be consolidated: ${removedSidebarLabel}`
+      );
     }
   } finally {
     if (prevWindow === undefined) {
@@ -1327,4 +1361,592 @@ test('LANDING FINAL SIMPLIFICATION — Keeps Navapur Digital Twin centerpiece, c
     );
   }
 });
+
+test('JUDGE-READY CONSOLIDATION & PAGE DEMOS — PageDemoBar controls, SSR safety, consolidated Scenario Simulation & Recovery & Results', async () => {
+  const { PageDemoBar } = await import('../src/components/PageDemo.tsx');
+  const { ScenarioSelectionModule } = await import('../src/components/ScenarioSelectionModule.tsx');
+  const { RecoveryOptModule } = await import('../src/components/RecoveryOptModule.tsx');
+  const { WORKFLOW_SCENARIOS } = await import('../src/engine/cityNetwork.ts');
+
+  const noop = () => {};
+  const beats = [
+    {
+      id: 'b1',
+      title: 'Beat One',
+      description: 'First demo beat using real metrics.',
+      readout: '72.4% avail',
+      highlightTarget: 'kpis',
+    },
+    {
+      id: 'b2',
+      title: 'Beat Two',
+      description: 'Second demo beat.',
+      highlightTarget: 'sectors',
+    },
+  ];
+
+  // Active PageDemoBar renders interactive tooltip walkthrough (manual advance, no Pause auto-advance)
+  const activeBarHtml = renderToStaticMarkup(
+    React.createElement(PageDemoBar, {
+      pageTitle: 'City Overview',
+      purpose: 'Status walkthrough',
+      beats,
+      demo: {
+        isActive: true,
+        beatIndex: 0,
+        activeBeat: beats[0],
+        totalBeats: beats.length,
+        hasPrevious: false,
+        hasNext: true,
+        reducedMotion: false,
+        goToBeat: noop,
+        prevBeat: noop,
+        nextBeat: noop,
+        skipDemo: noop,
+        completeDemo: noop,
+        replayDemo: noop,
+        isHighlighted: () => false,
+      },
+    })
+  );
+  assert.ok(activeBarHtml.includes('City Overview'));
+  assert.ok(activeBarHtml.includes('1 of 2'));
+  assert.ok(activeBarHtml.includes('72.4% avail'));
+  assert.ok(activeBarHtml.includes('Skip Demo'));
+  assert.ok(activeBarHtml.includes('Next'));
+  assert.ok(!activeBarHtml.includes('>Pause<'), 'Guided tour must not auto-advance or expose Pause');
+
+  // Consolidated Scenario Simulation includes Cascading Consequences, Domino Propagation Timeline, Affected Infrastructure, and Structural Vulnerabilities
+  const powerScenario = WORKFLOW_SCENARIOS[1];
+  const vuln = discoverHiddenVulnerabilities(nodes, edges, 16);
+  const scenarioHtml = renderToStaticMarkup(
+    React.createElement(ScenarioSelectionModule, {
+      nodes,
+      edges,
+      activeScenarioId: powerScenario.id,
+      activeFaults: powerScenario.faults,
+      hasUnsavedProgress: false,
+      vulnerability: vuln,
+      onLoadScenario: noop,
+      onContinueToTwin: noop,
+    })
+  );
+  assert.ok(scenarioHtml.includes('Scenario Simulation'));
+  assert.ok(scenarioHtml.includes('Cascading Consequences'));
+  assert.ok(scenarioHtml.includes('Domino Propagation Timeline'));
+  assert.ok(scenarioHtml.includes('Affected Infrastructure'));
+  assert.ok(scenarioHtml.includes('Structural Vulnerabilities'));
+  assert.ok(scenarioHtml.includes('Page Guide'));
+
+  // Consolidated Recovery Optimisation includes Recovery Outcomes, Before & After table, Restored Assets, and Monte Carlo Uncertainty Bounds
+  const opt = optimizeRecoveryStrategies(
+    nodes,
+    edges,
+    powerScenario.faults,
+    DEFAULT_CONSTRAINTS,
+    powerScenario.defaultHorizon
+  );
+  const cfs = runCounterfactualAnalysis(
+    nodes,
+    edges,
+    powerScenario.faults,
+    DEFAULT_CONSTRAINTS,
+    powerScenario.defaultHorizon
+  );
+  const recoveryHtml = renderToStaticMarkup(
+    React.createElement(RecoveryOptModule, {
+      nodes,
+      edges,
+      scenarioLabel: powerScenario.name,
+      faults: powerScenario.faults,
+      constraints: DEFAULT_CONSTRAINTS,
+      onChangeConstraints: noop,
+      optimization: opt,
+      counterfactuals: cfs,
+      activeStrategy: 'CASCADE',
+      onSelectStrategy: noop,
+      onAddChallengeFault: noop,
+      onRemoveFault: noop,
+      onExecuteRecoveryPlan: noop,
+    })
+  );
+  assert.ok(recoveryHtml.includes('Recovery Optimisation'));
+  assert.ok(recoveryHtml.includes('Resilience Gain'));
+  assert.ok(recoveryHtml.includes('Before &amp; After Operational Outcomes'));
+  assert.ok(recoveryHtml.includes('Infrastructure Services Restored'));
+  assert.ok(recoveryHtml.includes('Monte Carlo Uncertainty Bounds'));
+  assert.ok(recoveryHtml.includes('Page Guide'));
+});
+
+test('3D Digital Twin masterplan maps all 24 real infrastructure nodes without overlap, preserves all 52 edges, and renders cleanly', () => {
+  assert.equal(NAVAPUR_3D_PARCELS.length, nodes.length);
+  assert.equal(NAVAPUR_3D_PARCELS.length, 24);
+
+  // Every real node exists in PARCEL_BY_NODE_ID with matching category
+  for (const node of nodes) {
+    const parcel = PARCEL_BY_NODE_ID[node.id];
+    assert.ok(parcel, `Missing 3D parcel for ${node.id}`);
+    assert.equal(parcel.category, node.category);
+  }
+
+  // Zero overlapping building parcels
+  const overlapCheck = verifyParcelNonOverlap(NAVAPUR_3D_PARCELS);
+  assert.equal(
+    overlapCheck.valid,
+    true,
+    `Overlapping 3D parcels detected: ${JSON.stringify(overlapCheck.overlaps)}`
+  );
+
+  // Every real dependency edge (all 52) resolves to two valid 3D parcels
+  assert.equal(edges.length, 52);
+  for (const edge of edges) {
+    assert.ok(PARCEL_BY_NODE_ID[edge.sourceId], `Missing source parcel ${edge.sourceId}`);
+    assert.ok(PARCEL_BY_NODE_ID[edge.targetId], `Missing target parcel ${edge.targetId}`);
+  }
+
+  // Deterministic contextual urban fabric & olive trees generated
+  const blocks = generateContextualBlocks();
+  const trees = generateTreeSpots();
+  assert.ok(blocks.length >= 25, `Expected contextual urban blocks, got ${blocks.length}`);
+  assert.ok(trees.length >= 20, `Expected olive trees, got ${trees.length}`);
+
+  // SSR render of NavapurCity3D shows live asset/edge count, 3D/2D switch, and dependency controls
+  const sim = runCascadeSimulation(nodes, edges, {
+    horizonTicks: 8,
+    faults: [{ nodeId: 'E-01', severity: 0.95, startTick: 0, durationTicks: 0 }],
+    portableGenerators: [{ nodeId: 'H-01', startTick: 0, capacityBoost: 0.55, durationTicks: 8 }],
+  });
+  const snap = sim.ticks[3];
+  const html3d = renderToStaticMarkup(
+    React.createElement(NavapurCity3D, {
+      nodes,
+      edges,
+      tickNodeStates: snap.nodeStates,
+      tickEdgeStates: snap.edgeStates,
+      selectedNodeId: 'H-01',
+      onSelectNode: () => {},
+      activeGeneratorNodeIds: ['H-01'],
+      originFaultNodeIds: ['E-01'],
+    })
+  );
+  assert.ok(html3d.includes('24 assets'));
+  assert.ok(html3d.includes('52 edges'));
+  assert.ok(html3d.includes('3D City'));
+  assert.ok(html3d.includes('2D Schematic'));
+  assert.ok(html3d.includes('All 52'));
+  assert.ok(html3d.includes('GEN'));
+});
+
+test('Multilingual Field Intelligence covers all 22 Indian languages + English with automatic detection and clean SSR', () => {
+  // 1. All 22 Scheduled Indian languages + English
+  assert.equal(SUPPORTED_LANGUAGES.length, 23);
+  assert.equal(ALL_23_LANGUAGE_BENCHMARK.length, 23);
+
+  const expectedCodes = [
+    'en', 'as', 'bn', 'brx', 'doi', 'gu', 'hi', 'kn', 'ks', 'kok', 'mai',
+    'ml', 'mni', 'mr', 'ne', 'or', 'pa', 'sa', 'sat', 'sd', 'ta', 'te', 'ur',
+  ];
+  const actualCodes = SUPPORTED_LANGUAGES.map((l) => l.code);
+  for (const code of expectedCodes) {
+    assert.ok(actualCodes.includes(code as (typeof actualCodes)[number]), `Missing language ${code}`);
+  }
+
+  // 2. Automatic detection accurately identifies every native-script sample
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  for (const lang of SUPPORTED_LANGUAGES) {
+    assert.ok(nodeIds.has(lang.sampleExpectedNodeId), `Invalid expected node for ${lang.code}`);
+    const det = detectReportLanguage(lang.sampleReport);
+    assert.equal(
+      det.code,
+      lang.code,
+      `Expected auto-detection of ${lang.code} (${lang.name}), got ${det.code} (${det.name}) for: ${lang.sampleReport}`
+    );
+    assert.equal(det.supported, true, `Expected ${lang.code} to be marked supported`);
+    assert.ok(det.script.length > 0);
+  }
+
+  // 3. Mixed-language report is detected cleanly
+  const mixed = detectReportLanguage(
+    'North grid 220kV substation में transformer blast हो गया और बिजली बंद है'
+  );
+  assert.equal(mixed.supported, true);
+  assert.equal(mixed.isMixedLanguage, true);
+  assert.equal(mixed.code, 'hi');
+
+  // 4. Unsupported script (Cyrillic) is flagged honestly without crashing
+  const unsupported = detectReportLanguage('Станция водоснабжения остановилась полностью');
+  assert.equal(unsupported.supported, false);
+  assert.equal(unsupported.code, 'unknown');
+
+  // 5. Semantic node profiles for Param 2 exist for all 24 city nodes
+  for (const n of nodes) {
+    const profile = buildParam2NodeProfileText(n);
+    assert.ok(profile.includes(n.name) && profile.includes(n.code));
+  }
+
+  // 1b. Strictly 22 Scheduled Indian Languages (excluding English) in alphabetical order + English separately
+  assert.equal(INDIAN_SCHEDULED_LANGUAGES.length, 22);
+  assert.ok(
+    !INDIAN_SCHEDULED_LANGUAGES.some((l) => l.code === 'en'),
+    'English must not be counted among the 22 Scheduled Indian Languages'
+  );
+  assert.deepEqual(
+    INDIAN_SCHEDULED_LANGUAGES.map((l) => l.name),
+    [
+      'Assamese', 'Bengali', 'Bodo', 'Dogri', 'Gujarati', 'Hindi', 'Kannada',
+      'Kashmiri', 'Konkani', 'Maithili', 'Malayalam', 'Manipuri', 'Marathi',
+      'Nepali', 'Odia', 'Punjabi', 'Sanskrit', 'Santali', 'Sindhi', 'Tamil',
+      'Telugu', 'Urdu',
+    ]
+  );
+  assert.equal(ENGLISH_TESTING_LANGUAGE.code, 'en');
+  assert.equal(ENGLISH_TESTING_LANGUAGE.isScheduledIndianLanguage, false);
+
+  // 6. FieldIntelModule renders SSR cleanly with grouped "22 Indian Languages + English" selector
+  const html = renderToStaticMarkup(
+    React.createElement(FieldIntelModule, {
+      nodes,
+      edges,
+      faults: [],
+      onInjectConfirmedFault: () => {},
+    })
+  );
+  assert.ok(html.includes('Field Intelligence'));
+  assert.ok(html.includes('22 Indian Languages + English'));
+  assert.ok(html.includes('22 Scheduled Indian Languages (22)'));
+  assert.ok(html.includes('Additional Testing Language (23rd)'));
+  assert.ok(html.includes('Load English (23rd)'));
+  assert.ok(html.includes('Top 3 Matched Infrastructure Candidates'));
+  for (const lang of INDIAN_SCHEDULED_LANGUAGES) {
+    assert.ok(
+      html.includes(`${lang.name} (${lang.nativeName})`),
+      `Selector missing ${lang.name} (${lang.nativeName})`
+    );
+  }
+  assert.ok(html.includes('English (English)'));
+});
+
+test('GUIDED TOURS, WORKSPACE REORDERING & CITY IMPACT ANALYSIS — Tooltip step controls, direct vs indirect separation, executed vs projected recovery, timeline & empty state', async () => {
+  const { buildCityImpactAnalysis } = await import('../src/engine/cityImpact.ts');
+  const { PageDemoBar } = await import('../src/components/PageDemo.tsx');
+  const { SimulationResultsModule } = await import('../src/components/SimulationResultsModule.tsx');
+  const { MethodologyEvalModule } = await import('../src/components/MethodologyEvalModule.tsx');
+  const { WORKFLOW_SCENARIOS } = await import('../src/engine/cityNetwork.ts');
+
+  const noop = () => {};
+
+  // 1. PageDemoBar renders Previous + Next on middle step and Finish on final step
+  const threeBeats = [
+    { id: 's1', title: 'Step One', description: 'First step.', highlightTarget: 'a' },
+    { id: 's2', title: 'Step Two', description: 'Second step.', highlightTarget: 'b' },
+    { id: 's3', title: 'Step Three', description: 'Third step.', highlightTarget: 'c' },
+  ];
+  const midHtml = renderToStaticMarkup(
+    React.createElement(PageDemoBar, {
+      pageTitle: 'Digital Twin',
+      purpose: 'Guided tour',
+      beats: threeBeats,
+      demo: {
+        isActive: true,
+        beatIndex: 1,
+        activeBeat: threeBeats[1],
+        totalBeats: 3,
+        hasPrevious: true,
+        hasNext: true,
+        reducedMotion: false,
+        goToBeat: noop,
+        prevBeat: noop,
+        nextBeat: noop,
+        skipDemo: noop,
+        completeDemo: noop,
+        replayDemo: noop,
+        isHighlighted: () => false,
+      },
+    })
+  );
+  assert.ok(midHtml.includes('2 of 3'));
+  assert.ok(midHtml.includes('Previous'));
+  assert.ok(midHtml.includes('Next'));
+  assert.ok(midHtml.includes('Skip Demo'));
+
+  const lastHtml = renderToStaticMarkup(
+    React.createElement(PageDemoBar, {
+      pageTitle: 'Digital Twin',
+      purpose: 'Guided tour',
+      beats: threeBeats,
+      demo: {
+        isActive: true,
+        beatIndex: 2,
+        activeBeat: threeBeats[2],
+        totalBeats: 3,
+        hasPrevious: true,
+        hasNext: false,
+        reducedMotion: false,
+        goToBeat: noop,
+        prevBeat: noop,
+        nextBeat: noop,
+        skipDemo: noop,
+        completeDemo: noop,
+        replayDemo: noop,
+        isHighlighted: () => false,
+      },
+    })
+  );
+  assert.ok(lastHtml.includes('3 of 3'));
+  assert.ok(lastHtml.includes('Previous'));
+  assert.ok(lastHtml.includes('Finish'));
+
+  // 2. City Impact & Changes causal analysis on real Power Cascade scenario (E-01 fault)
+  const powerScenario = WORKFLOW_SCENARIOS[1];
+  const unmitigatedSim = runCascadeSimulation(nodes, edges, {
+    scenarioId: powerScenario.id,
+    scenarioName: powerScenario.name,
+    horizonTicks: powerScenario.defaultHorizon,
+    faults: powerScenario.faults,
+    repairs: [],
+    portableGenerators: [],
+  });
+  const opt = optimizeRecoveryStrategies(
+    nodes,
+    edges,
+    powerScenario.faults,
+    DEFAULT_CONSTRAINTS,
+    powerScenario.defaultHorizon
+  );
+
+  // 2a. Unexecuted state -> RECOMMENDED_PLAN mode
+  const projectedImpact = buildCityImpactAnalysis({
+    nodes,
+    edges,
+    faults: powerScenario.faults,
+    unmitigatedSim,
+    liveSim: unmitigatedSim,
+    manualRepairs: [],
+    portableGenerators: [],
+    optimization: opt,
+    activeStrategy: 'CASCADE',
+    scenarioName: powerScenario.name,
+  });
+
+  assert.equal(projectedImpact.hasIncident, true);
+  assert.equal(projectedImpact.whatWasDone.interventionMode, 'RECOMMENDED_PLAN');
+  assert.ok(projectedImpact.whatChanged.incidents.length >= 1);
+  assert.equal(projectedImpact.whatChanged.incidents[0].nodeId, 'E-01');
+  assert.ok(projectedImpact.whatHappenedNext.directImpacts.length >= 1);
+  assert.ok(projectedImpact.whatElseChanged.indirectImpacts.length >= 1);
+
+  // Strict separation: zero overlap between origin faults, direct 1-hop impacts, and indirect 2+ hop cascades
+  const originIds = new Set(projectedImpact.whatChanged.incidents.map((i) => i.nodeId));
+  const directIds = new Set(projectedImpact.whatHappenedNext.directImpacts.map((d) => d.nodeId));
+  const indirectIds = new Set(projectedImpact.whatElseChanged.indirectImpacts.map((c) => c.nodeId));
+  for (const id of directIds) {
+    assert.ok(!originIds.has(id), `Direct impact ${id} must not overlap origin fault`);
+  }
+  for (const id of indirectIds) {
+    assert.ok(!originIds.has(id), `Indirect cascade ${id} must not overlap origin fault`);
+    assert.ok(!directIds.has(id), `Indirect cascade ${id} must not overlap direct 1-hop impact`);
+  }
+  // Every direct impact must actually be connected by a real edge from an origin fault
+  const directNeighborSet = new Set(
+    edges.filter((e) => originIds.has(e.sourceId)).map((e) => e.targetId)
+  );
+  for (const d of projectedImpact.whatHappenedNext.directImpacts) {
+    assert.ok(
+      directNeighborSet.has(d.nodeId),
+      `Direct impact ${d.nodeId} is not a real 1-hop downstream neighbor of origin faults`
+    );
+  }
+
+  // Chronological timeline includes key phases
+  const phasesPresent = new Set(projectedImpact.chronologicalTimeline.map((e) => e.phase));
+  assert.ok(phasesPresent.has('INITIAL_INCIDENT'));
+  assert.ok(phasesPresent.has('DIRECT_IMPACT'));
+  assert.ok(phasesPresent.has('SECONDARY_CASCADE'));
+  assert.ok(phasesPresent.has('INTERVENTION') || phasesPresent.has('RECOVERY'));
+
+  // 2b. Executed state with real repairs & portable generator -> EXECUTED mode & measurable gain
+  const cascadeTasks = opt.strategies.CASCADE.tasks;
+  const executedRepairs = cascadeTasks.map((task) => ({
+    nodeId: task.nodeId,
+    startTick: task.startTick,
+    endTick: task.endTick,
+    duration: task.duration,
+  }));
+  const deployedGenerators = [
+    { nodeId: 'H-01', startTick: 1, capacityBoost: 0.55, durationTicks: 8 },
+  ];
+  const executedSim = runCascadeSimulation(nodes, edges, {
+    scenarioId: powerScenario.id,
+    scenarioName: powerScenario.name,
+    horizonTicks: powerScenario.defaultHorizon,
+    faults: powerScenario.faults,
+    repairs: executedRepairs,
+    portableGenerators: deployedGenerators,
+  });
+  const executedImpact = buildCityImpactAnalysis({
+    nodes,
+    edges,
+    faults: powerScenario.faults,
+    unmitigatedSim,
+    liveSim: executedSim,
+    manualRepairs: executedRepairs,
+    portableGenerators: deployedGenerators,
+    optimization: opt,
+    activeStrategy: 'CASCADE',
+    scenarioName: powerScenario.name,
+  });
+
+  assert.equal(executedImpact.whatWasDone.interventionMode, 'EXECUTED');
+  assert.equal(executedImpact.whatWasDone.portableGeneratorsUsed.length, 1);
+  assert.equal(executedImpact.whatWasDone.portableGeneratorsUsed[0].nodeId, 'H-01');
+  assert.ok(
+    executedImpact.beforeAfterComparison.afterRecovery.availabilityPct >=
+      executedImpact.beforeAfterComparison.afterIncident.availabilityPct,
+    'After-recovery availability must not regress below unmitigated incident state'
+  );
+
+  // 2c. Clean empty state when zero faults are active
+  const nominalSim = runCascadeSimulation(nodes, edges, {
+    scenarioId: 'nominal',
+    scenarioName: 'Normal Operations',
+    horizonTicks: 10,
+    faults: [],
+    repairs: [],
+    portableGenerators: [],
+  });
+  const nominalOpt = optimizeRecoveryStrategies(
+    nodes,
+    edges,
+    [],
+    DEFAULT_CONSTRAINTS,
+    10
+  );
+  const emptyImpact = buildCityImpactAnalysis({
+    nodes,
+    edges,
+    faults: [],
+    unmitigatedSim: nominalSim,
+    liveSim: nominalSim,
+    manualRepairs: [],
+    portableGenerators: [],
+    optimization: nominalOpt,
+    activeStrategy: 'CASCADE',
+    scenarioName: 'Normal Operations',
+  });
+  assert.equal(emptyImpact.hasIncident, false);
+  assert.equal(emptyImpact.whatChanged.incidents.length, 0);
+  assert.equal(emptyImpact.chronologicalTimeline.length, 0);
+
+  // 3. SimulationResultsModule renders City Impact & Changes + A-E narrative + Before-and-After + Timeline + Page Guide
+  const resultsHtml = renderToStaticMarkup(
+    React.createElement(SimulationResultsModule, {
+      nodes,
+      edges,
+      scenarioLabel: powerScenario.name,
+      faults: powerScenario.faults,
+      constraints: DEFAULT_CONSTRAINTS,
+      unmitigatedSim,
+      liveSim: executedSim,
+      manualRepairs: executedRepairs,
+      portableGenerators: deployedGenerators,
+      optimization: opt,
+      activeStrategy: 'CASCADE',
+      onSaveRun: noop,
+      savingRun: false,
+      onOpenHistory: noop,
+      onOpenRecoveryOpt: noop,
+      onOpenDigitalTwin: noop,
+      onOpenScenarios: noop,
+    })
+  );
+  for (const required of [
+    'Simulation Results',
+    'City Impact &amp; Changes',
+    'Before-and-After City Comparison',
+    'What changed?',
+    'What happened next?',
+    'What else changed because of it?',
+    'What was done to fix it?',
+    'Chronological Event Timeline',
+    'Page Guide',
+  ]) {
+    assert.ok(resultsHtml.includes(required), `SimulationResultsModule missing "${required}"`);
+  }
+
+  // 4. MethodologyEvalModule includes its own independent Page Guide
+  const methodologyHtml = renderToStaticMarkup(
+    React.createElement(MethodologyEvalModule, {
+      nodeCount: nodes.length,
+      edgeCount: edges.length,
+      onReturnToOverview: noop,
+    })
+  );
+  assert.ok(methodologyHtml.includes('Methodology &amp; Evaluation'));
+  assert.ok(methodologyHtml.includes('Page Guide'));
+});
+
+test('PARAM 2 MULTILINGUAL AUDIT — Corpus covers all 23 languages x 7 concepts, saved live audit report is complete, and Phase 5 dashboard renders cleanly', async () => {
+  const {
+    AUDIT_CONCEPTS,
+    AUDIT_LANGUAGE_CORPUS,
+    readSavedAuditReport,
+  } = await import('../server/multilingualAudit.ts');
+  const { Param2AuditDashboard } = await import(
+    '../src/components/Param2AuditDashboard.tsx'
+  );
+
+  // 1. Exact 23 languages x 7 consistent infrastructure concepts
+  assert.equal(AUDIT_LANGUAGE_CORPUS.length, 23);
+  assert.equal(AUDIT_CONCEPTS.length, 7);
+  for (const spec of AUDIT_LANGUAGE_CORPUS) {
+    for (const concept of AUDIT_CONCEPTS) {
+      assert.ok(
+        spec.reports[concept.id] && spec.reports[concept.id].trim().length >= 15,
+        `Missing native-script report for ${spec.name} / ${concept.id}`
+      );
+    }
+  }
+
+  // 2. Saved live audit report exists with authentic measured 2048d live data
+  const saved = readSavedAuditReport();
+  assert.ok(saved !== null, 'Expected persisted data/param2-multilingual-audit.json');
+  assert.equal(saved.overall.totalLanguagesTested, 23);
+  assert.equal(saved.languages.length, 23);
+  assert.equal(saved.nodeEmbeddingDimensions, 2048);
+  assert.equal(saved.overall.liveApiAcceptedCount, 23);
+  assert.equal(saved.overall.totalConceptQueries, 161);
+
+  // Every Phase 1 live acceptance record has 2048d finite non-zero vector from param2_live
+  for (const row of saved.languages) {
+    assert.equal(row.phase1.provider, 'param2_live');
+    assert.equal(row.phase1.httpStatus, 200);
+    assert.equal(row.phase1.dimensions, 2048);
+    assert.equal(row.phase1.allFinite, true);
+    assert.equal(row.phase1.nonZeroNorm, true);
+    assert.equal(row.phase2And3.concepts.length, 7);
+  }
+
+  // 3. Phase 5 dashboard renders Sections A, B, C and cross-language spotlight cleanly
+  const dashHtml = renderToStaticMarkup(
+    React.createElement(Param2AuditDashboard, { initialReport: saved })
+  );
+  for (const required of [
+    'BharatGen Param 2 — 23-Language Live Compatibility Audit',
+    'A. Overall Measured Results',
+    'Phase 3 Cross-Language Spotlight',
+    'Gujarati → English',
+    'Hindi → English',
+    'Tamil → English',
+    'B. Language-by-Language Audit Table (23 Languages)',
+    'C. Final Compatibility Summary',
+    'param2_live',
+    '2048',
+  ]) {
+    assert.ok(dashHtml.includes(required), `Param2AuditDashboard missing "${required}"`);
+  }
+});
+
+
+
+
 

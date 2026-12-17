@@ -79,44 +79,44 @@ const STATUS_COLORS: Record<
   { stroke: string; fill: string; text: string; shortLabel: string }
 > = {
   OPERATIONAL: {
-    stroke: '#10b981',
-    fill: '#0c201c',
-    text: '#34d399',
+    stroke: '#4D7C5B',
+    fill: '#FFFEFA',
+    text: '#3F6E4F',
     shortLabel: 'OK',
   },
   DEGRADED: {
-    stroke: '#f59e0b',
-    fill: '#241b0c',
-    text: '#fbbf24',
+    stroke: '#C28840',
+    fill: '#FBF7EE',
+    text: '#966424',
     shortLabel: 'DEG',
   },
   CRITICAL: {
-    stroke: '#f97316',
-    fill: '#2b150a',
-    text: '#fb923c',
+    stroke: '#B66D50',
+    fill: '#F8EFEA',
+    text: '#9C5338',
     shortLabel: 'CRIT',
   },
   FAILED: {
-    stroke: '#ef4444',
-    fill: '#2a0f14',
-    text: '#f87171',
+    stroke: '#B54743',
+    fill: '#F9ECEB',
+    text: '#9C3532',
     shortLabel: 'FAIL',
   },
   RECOVERING: {
-    stroke: '#06b6d4',
-    fill: '#0b222e',
-    text: '#22d3ee',
+    stroke: '#3B6E8C',
+    fill: '#EDF3F7',
+    text: '#2D5973',
     shortLabel: 'REC',
   },
 };
 
 const CLUSTER_ACCENT: Record<InfraCategory, string> = {
-  electricity: '#f59e0b',
-  water: '#38bdf8',
-  healthcare: '#34d399',
-  transport: '#94a3b8',
-  communication: '#a78bfa',
-  emergency: '#fb7185',
+  electricity: '#B5842E',
+  water: '#3B6E8C',
+  healthcare: '#3F6E4F',
+  transport: '#6E7065',
+  communication: '#6A5E7A',
+  emergency: '#B66D50',
 };
 
 function CategoryIcon({ category }: { category: InfraCategory }) {
@@ -219,9 +219,9 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
     const rect = el?.getBoundingClientRect();
     const w = rect?.width || canvasSize.w;
     const h = rect?.height || canvasSize.h;
-    const pad = 12;
-    const topClearance = 40;
-    const bottomClearance = 92;
+    const pad = 16;
+    const topClearance = 44;
+    const bottomClearance = 68;
     const availW = Math.max(240, w - pad * 2);
     const availH = Math.max(220, h - topClearance - bottomClearance);
     const scale = Math.min(availW / WORLD_WIDTH, availH / WORLD_HEIGHT);
@@ -269,7 +269,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
           setIsFullscreen(true);
           return;
         } catch {
-          // Fallback to CSS fullscreen mode if iframe blocks native fullscreen
+          // Fallback to CSS fullscreen mode
         }
       }
       setIsFullscreen(true);
@@ -420,7 +420,6 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
     [nodes, visibleCategories, getNodePos]
   );
 
-  // Group undirected node pairs so parallel/reciprocal edges spread cleanly apart
   const edgePairGroups = useMemo(() => {
     const groups = new Map<string, string[]>();
     for (const e of edges) {
@@ -435,7 +434,6 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
     return groups;
   }, [edges]);
 
-  // Decide edge visibility & styling strictly from simulation-calculated EdgeTickState
   const getEdgeVisual = useCallback(
     (edge: InfraEdge) => {
       const src = nodeMap.get(edge.sourceId);
@@ -456,7 +454,6 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
       const isIndirectDown = traced.indirectDownstreamEdgeIds.has(edge.id);
       const isSelectedCriticalPath = traced.criticalPathEdgeIds.has(edge.id);
 
-      // Strictly filter out non-matching edges when a dependency filter tab is active
       if (dependencyFilter === 'upstream' && !isUpstream) return null;
       if (dependencyFilter === 'downstream' && !isDirectDown && !isIndirectDown)
         return null;
@@ -482,26 +479,26 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
         ? 'STRESSED'
         : 'NORMAL';
 
-      let stroke = isCriticalPath ? '#22d3ee' : '#64748b';
+      let stroke = isCriticalPath ? '#5F6446' : '#A6A294';
       let dashArray: string | undefined;
       let animatedFlow = false;
       let markerId = isCriticalPath ? 'arrow-critical' : 'arrow-normal';
       let isAbnormalState = false;
 
       if (operationalState === 'FAILED') {
-        stroke = '#ef4444';
+        stroke = '#B54743';
         dashArray = undefined;
         animatedFlow = false;
         markerId = 'arrow-failed';
         isAbnormalState = true;
       } else if (operationalState === 'RECOVERING') {
-        stroke = '#06b6d4';
+        stroke = '#3B6E8C';
         dashArray = '6 4';
         animatedFlow = true;
         markerId = 'arrow-recovering';
         isAbnormalState = true;
       } else if (operationalState === 'STRESSED') {
-        stroke = '#f59e0b';
+        stroke = '#B66D50';
         dashArray = '5 4';
         animatedFlow = false;
         markerId = 'arrow-stressed';
@@ -513,30 +510,29 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
         previewAffectedSet.has(edge.sourceId) &&
         previewAffectedSet.has(edge.targetId)
       ) {
-        stroke = '#f97316';
+        stroke = '#B66D50';
         dashArray = '6 4';
         animatedFlow = true;
         markerId = 'arrow-stressed';
         isAbnormalState = true;
       }
 
-      // Connections remain continuously visible regardless of hover or selection.
-      let opacity = isCriticalPath ? 0.78 : 0.56;
+      let opacity = isCriticalPath ? 0.72 : 0.48;
       if (isAbnormalState || (focusNodeId && isConnected) || dependencyFilter !== 'all') {
-        opacity = 0.94;
+        opacity = 0.95;
       } else if (overlayMode === 'stress') {
-        opacity = operationalState !== 'NORMAL' ? 0.94 : 0.42;
+        opacity = operationalState !== 'NORMAL' ? 0.95 : 0.3;
       }
 
       const strokeWidth = isConnected
         ? isCriticalPath
-          ? 2.5
-          : 2.0
+          ? 2.4
+          : 1.9
         : isAbnormalState
         ? 1.9
         : isCriticalPath
-        ? 1.8
-        : 1.25;
+        ? 1.75
+        : 1.2;
 
       return {
         src,
@@ -566,7 +562,6 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
     ]
   );
 
-  // Order edges so non-highlighted edges draw underneath highlighted/animated edges
   const renderedEdges = useMemo(() => {
     const items: Array<{
       edge: InfraEdge;
@@ -607,21 +602,20 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative flex flex-col overflow-hidden rounded border border-slate-800 bg-[#070C14] w-full min-w-0 ${
+      className={`relative flex flex-col overflow-hidden rounded-md border border-[#DCD9CE] bg-[#EFECE2] w-full min-w-0 ${
         isFullscreen
           ? 'fixed inset-0 z-50 h-screen w-screen rounded-none'
-          : 'h-[520px] lg:h-full'
+          : 'h-[540px] lg:h-full'
       }`}
     >
-      {/* Main Interactive Pan/Zoom SVG Canvas */}
       <div className="relative flex-1 overflow-hidden">
-        {/* Top-Left Graph Controls Overlay: Zoom In, Zoom Out, Fit to Screen + Dependency Filters */}
-        <div className="absolute left-2.5 top-2.5 z-20 flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-1 rounded border border-slate-800 bg-[#0B121E]/95 p-0.5 backdrop-blur-sm">
+        {/* Top-Left Canvas Controls */}
+        <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-0.5 rounded border border-[#DCD9CE] bg-[#FFFEFA] p-0.5 shadow-xs">
             <button
               type="button"
               onClick={() => zoomAt(1.18)}
-              className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="rounded p-1 text-[#5C5F54] hover:bg-[#F5F3EB] hover:text-[#292D25]"
               title="Zoom in"
               aria-label="Zoom in"
             >
@@ -630,7 +624,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
             <button
               type="button"
               onClick={() => zoomAt(0.85)}
-              className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="rounded p-1 text-[#5C5F54] hover:bg-[#F5F3EB] hover:text-[#292D25]"
               title="Zoom out"
               aria-label="Zoom out"
             >
@@ -639,18 +633,18 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
             <button
               type="button"
               onClick={fitToScreen}
-              className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white whitespace-nowrap"
+              className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-[#5C5F54] hover:bg-[#F5F3EB] hover:text-[#292D25] whitespace-nowrap"
               title="Fit entire network to screen"
             >
               <Scan className="h-3 w-3" />
               Fit
             </button>
-            <span className="px-1.5 font-mono text-[10px] text-slate-400 tabular-nums border-l border-slate-800">
+            <span className="px-1.5 font-mono text-[10px] text-[#77796E] tabular-nums border-l border-[#DCD9CE]">
               {Math.round(viewport.scale * 100)}%
             </span>
           </div>
 
-          <div className="hidden sm:flex items-center gap-0.5 rounded border border-slate-800 bg-[#0B121E]/95 p-0.5 text-[11px] backdrop-blur-sm">
+          <div className="hidden sm:flex items-center gap-0.5 rounded border border-[#DCD9CE] bg-[#FFFEFA] p-0.5 text-[11px] shadow-xs">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -665,8 +659,8 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                 onClick={() => onChangeDependencyFilter(tab.id)}
                 className={`rounded px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
                   dependencyFilter === tab.id
-                    ? 'bg-cyan-950/70 text-cyan-300'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#777B59] text-[#FFFEFA]'
+                    : 'text-[#77796E] hover:text-[#292D25]'
                 }`}
               >
                 {tab.label}
@@ -678,37 +672,37 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
             <button
               type="button"
               onClick={() => setManualPositions({})}
-              className="flex items-center gap-1 rounded border border-slate-800 bg-[#0B121E]/95 px-2 py-1 text-[11px] font-medium text-amber-300 hover:border-amber-500/50 whitespace-nowrap"
+              className="flex items-center gap-1 rounded border border-[#DCD9CE] bg-[#FFFEFA] px-2 py-1 text-[11px] font-medium text-[#B66D50] hover:border-[#B66D50] whitespace-nowrap shadow-xs"
               title="Reset manual node arrangement back to layered clusters"
             >
               <RotateCcw className="h-3 w-3" />
-              Reset
+              Reset Layout
             </button>
           )}
         </div>
 
-        {/* Top-Right Minimap Toggle & Fullscreen */}
-        <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5">
-          <span className="hidden md:inline rounded border border-slate-800 bg-[#0B121E]/90 px-2 py-1 font-mono text-[10px] text-slate-400 tabular-nums">
+        {/* Top-Right Edge Count, Minimap & Fullscreen */}
+        <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5">
+          <span className="hidden md:inline rounded border border-[#DCD9CE] bg-[#FFFEFA] px-2 py-1 font-mono text-[10px] text-[#77796E] tabular-nums shadow-xs">
             {renderedEdges.length} edges
           </span>
           <button
             type="button"
             onClick={() => setShowMinimap((m) => !m)}
-            className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap backdrop-blur-sm ${
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shadow-xs transition-colors ${
               showMinimap
-                ? 'border-cyan-500/50 bg-cyan-950/40 text-cyan-300'
-                : 'border-slate-800 bg-[#0B121E]/95 text-slate-300 hover:text-white'
+                ? 'border-[#777B59] bg-[#ECEEE4] text-[#292D25]'
+                : 'border-[#DCD9CE] bg-[#FFFEFA] text-[#77796E] hover:text-[#292D25]'
             }`}
             title="Toggle Minimap"
           >
             <MapIcon className="h-3.5 w-3.5" />
-            Minimap
+            Map
           </button>
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
-            className="rounded border border-slate-800 bg-[#0B121E]/95 p-1.5 text-slate-300 hover:border-cyan-500/50 hover:text-white backdrop-blur-sm"
+            className="rounded border border-[#DCD9CE] bg-[#FFFEFA] p-1.5 text-[#5C5F54] hover:border-[#777B59] hover:text-[#292D25] shadow-xs"
             title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Canvas'}
             aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Canvas'}
           >
@@ -741,17 +735,18 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
               <path
                 d="M 40 0 L 0 0 0 40"
                 fill="none"
-                stroke="rgba(148, 163, 184, 0.05)"
+                stroke="#DCD9CE"
+                strokeOpacity="0.55"
                 strokeWidth="1"
               />
             </pattern>
             {(
               [
-                ['normal', '#64748b'],
-                ['critical', '#22d3ee'],
-                ['stressed', '#f59e0b'],
-                ['failed', '#ef4444'],
-                ['recovering', '#06b6d4'],
+                ['normal', '#A6A294'],
+                ['critical', '#5F6446'],
+                ['stressed', '#B66D50'],
+                ['failed', '#B54743'],
+                ['recovering', '#3B6E8C'],
               ] as const
             ).map(([id, color]) => (
               <marker
@@ -769,15 +764,15 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
             ))}
           </defs>
 
-          {/* Near-Black Subtle Engineering Grid Background */}
-          <rect width="100%" height="100%" fill="#070C14" />
+          {/* Warm Architectural Drafting Surface */}
+          <rect width="100%" height="100%" fill="#EFECE2" />
           <rect width="100%" height="100%" fill="url(#twin-engineering-grid)" />
 
           {/* World Transform Group */}
           <g
             transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.scale})`}
           >
-            {/* Six Clearly Defined Sector Cluster Containers */}
+            {/* Six Sector Cluster Containers */}
             {CLUSTER_ZONES.map((zone) => {
               const hidden = !visibleCategories.has(zone.category);
               const sectorNodes = nodes.filter((n) => n.category === zone.category);
@@ -789,41 +784,43 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
               return (
                 <g
                   key={zone.category}
-                  style={{ opacity: hidden ? 0.14 : 1, transition: 'opacity 160ms' }}
+                  style={{ opacity: hidden ? 0.18 : 1, transition: 'opacity 160ms' }}
                 >
                   <rect
                     x={zone.x}
                     y={zone.y}
                     width={zone.width}
                     height={zone.height}
-                    rx={12}
-                    fill="rgba(13, 21, 34, 0.64)"
-                    stroke="rgba(148, 163, 184, 0.18)"
-                    strokeWidth={1.3}
+                    rx={8}
+                    fill="#F8F6EF"
+                    fillOpacity={0.92}
+                    stroke="#DCD9CE"
+                    strokeWidth={1.25}
                   />
-                  {/* Subtle Top Header Divider inside Cluster */}
                   <line
                     x1={zone.x + 12}
                     y1={zone.y + 32}
                     x2={zone.x + zone.width - 12}
                     y2={zone.y + 32}
-                    stroke="rgba(148, 163, 184, 0.10)"
+                    stroke="#E5E2D7"
                     strokeWidth={1}
                   />
-                  <circle
-                    cx={zone.x + 18}
-                    cy={zone.y + 18}
-                    r={3.5}
+                  <rect
+                    x={zone.x + 14}
+                    y={zone.y + 13}
+                    width={4}
+                    height={10}
+                    rx={1}
                     fill={CLUSTER_ACCENT[zone.category]}
                   />
                   <text
-                    x={zone.x + 28}
+                    x={zone.x + 25}
                     y={zone.y + 21.5}
-                    fill={CLUSTER_ACCENT[zone.category]}
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="Plus Jakarta Sans, sans-serif"
-                    letterSpacing="0.06em"
+                    fill="#292D25"
+                    fontSize="11"
+                    fontWeight="600"
+                    fontFamily="Space Grotesk, sans-serif"
+                    letterSpacing="0.04em"
                   >
                     {zone.title}
                   </text>
@@ -831,18 +828,18 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                     x={zone.x + zone.width - 14}
                     y={zone.y + 21}
                     textAnchor="end"
-                    fill="#64748b"
+                    fill="#77796E"
                     fontSize="10"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight="600"
+                    fontFamily="IBM Plex Mono, monospace"
+                    fontWeight="500"
                   >
-                    {healthyCount}/{sectorNodes.length} NOMINAL
+                    {healthyCount}/{sectorNodes.length} OK
                   </text>
                 </g>
               );
             })}
 
-            {/* Routed Curved Dependency Edges (strictly behind node cards) */}
+            {/* Routed Curved Dependency Edges */}
             <g>
               {renderedEdges.map(({ edge, vis }) => {
                 const p1 = getNodePos(edge.sourceId);
@@ -871,9 +868,9 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                       <path
                         d={pathD}
                         fill="none"
-                        stroke="#22d3ee"
-                        strokeWidth={vis.strokeWidth + 2.8}
-                        strokeOpacity={0.28}
+                        stroke="#777B59"
+                        strokeWidth={vis.strokeWidth + 2.5}
+                        strokeOpacity={0.22}
                       />
                     )}
                     <path
@@ -891,7 +888,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
               })}
             </g>
 
-            {/* Infrastructure Node Cards (Consistent 160x68 Geometry) */}
+            {/* Infrastructure Node Cards */}
             <g>
               {nodes.map((node) => {
                 if (!visibleCategories.has(node.category)) return null;
@@ -927,35 +924,39 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                 let barFill = palette.stroke;
                 let cardStroke = palette.stroke;
                 let cardFill = palette.fill;
+                let badgeTextColor = palette.text;
 
                 if (overlayMode === 'capacity') {
                   overlayBadge = `${utilisationPct}% LD`;
                   overlayMetricLabel = `${Math.round(node.capacity * serviceLevel)}${node.unit}`;
                   barFill =
                     utilisationPct > 100
-                      ? '#ef4444'
+                      ? '#B54743'
                       : utilisationPct > 85
-                      ? '#f59e0b'
-                      : '#22d3ee';
+                      ? '#B66D50'
+                      : '#777B59';
                   cardStroke = barFill;
+                  badgeTextColor = barFill;
                 } else if (overlayMode === 'criticality') {
                   overlayBadge = `C ${critScore.toFixed(0)}`;
                   overlayMetricLabel = `${critScore.toFixed(0)}/100`;
                   barFill =
                     critScore >= 85
-                      ? '#ef4444'
+                      ? '#B54743'
                       : critScore >= 72
-                      ? '#f59e0b'
-                      : '#38bdf8';
+                      ? '#B66D50'
+                      : '#777B59';
                   cardStroke = barFill;
+                  badgeTextColor = barFill;
                 } else if (overlayMode === 'stress') {
                   const pSat = Math.round((liveState?.powerSatisfaction ?? 1) * 100);
                   const wSat = Math.round((liveState?.waterSatisfaction ?? 1) * 100);
                   const minSat = Math.min(pSat, wSat);
                   overlayBadge = minSat < 80 ? 'STRESS' : 'NOM';
                   overlayMetricLabel = `IN ${minSat}%`;
-                  barFill = minSat < 50 ? '#ef4444' : minSat < 80 ? '#f59e0b' : '#10b981';
+                  barFill = minSat < 50 ? '#B54743' : minSat < 80 ? '#B66D50' : '#4D7C5B';
                   cardStroke = barFill;
+                  badgeTextColor = barFill;
                 } else if (overlayMode === 'impact') {
                   const impacted = status !== 'OPERATIONAL' || isPreviewAffected;
                   overlayBadge = isPreviewAffected
@@ -964,11 +965,12 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                     ? palette.shortLabel
                     : 'SAFE';
                   cardStroke = isPreviewAffected
-                    ? '#f97316'
+                    ? '#B66D50'
                     : impacted
-                    ? '#ef4444'
-                    : '#334155';
-                  if (!impacted) cardFill = '#0f172a';
+                    ? '#B54743'
+                    : '#CFCBB8';
+                  badgeTextColor = impacted ? cardStroke : '#77796E';
+                  if (!impacted) cardFill = '#F5F3EB';
                 } else if (overlayMode === 'availability') {
                   overlayBadge = `${Math.round(node.populationWeight / 1000)}k`;
                   overlayMetricLabel = `${pct}%`;
@@ -981,19 +983,19 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                   focusNodeId !== node.id
                 ) {
                   if (dependencyFilter === 'upstream') {
-                    opacity = traced.directUpstreamNodeIds.has(node.id) ? 1 : 0.36;
+                    opacity = traced.directUpstreamNodeIds.has(node.id) ? 1 : 0.3;
                   } else if (dependencyFilter === 'downstream') {
                     opacity =
                       traced.directDownstreamNodeIds.has(node.id) ||
                       traced.indirectDownstreamNodeIds.has(node.id)
                         ? 1
-                        : 0.36;
+                        : 0.3;
                   } else if (dependencyFilter === 'critical') {
                     const isRel =
                       traced.directUpstreamNodeIds.has(node.id) ||
                       traced.directDownstreamNodeIds.has(node.id) ||
                       traced.indirectDownstreamNodeIds.has(node.id);
-                    opacity = isRel ? 1 : 0.42;
+                    opacity = isRel ? 1 : 0.36;
                   }
                 }
 
@@ -1002,7 +1004,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                   !isPreviewAffected &&
                   node.id !== previewImpact.targetNodeId
                 ) {
-                  opacity = Math.min(opacity, 0.35);
+                  opacity = Math.min(opacity, 0.32);
                 }
 
                 const isHovered = hoveredNodeId === node.id;
@@ -1023,9 +1025,9 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                         y={-5}
                         width={w + 10}
                         height={h + 10}
-                        rx={11}
+                        rx={8}
                         fill="none"
-                        stroke="#22d3ee"
+                        stroke="#777B59"
                         strokeWidth={2.2}
                       />
                     )}
@@ -1035,10 +1037,11 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                         y={-2.5}
                         width={w + 5}
                         height={h + 5}
-                        rx={9.5}
+                        rx={7}
                         fill="none"
-                        stroke="rgba(148, 163, 184, 0.55)"
-                        strokeWidth={1.3}
+                        stroke="#77796E"
+                        strokeOpacity={0.5}
+                        strokeWidth={1.2}
                       />
                     )}
                     {isPreviewAffected && !isSelected && (
@@ -1047,51 +1050,51 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                         y={-4}
                         width={w + 8}
                         height={h + 8}
-                        rx={10}
+                        rx={8}
                         fill="none"
-                        stroke="#f97316"
+                        stroke="#B66D50"
                         strokeDasharray="4 3"
                         strokeWidth={1.8}
                       />
                     )}
 
-                    {/* Main Node Card Surface */}
+                    {/* Node Card Surface */}
                     <rect
                       width={w}
                       height={h}
-                      rx={8}
+                      rx={5}
                       fill={cardFill}
                       stroke={cardStroke}
-                      strokeWidth={isSelected ? 2 : isHovered ? 1.75 : 1.35}
+                      strokeWidth={isSelected ? 2 : isHovered ? 1.6 : 1.25}
                     />
 
-                    {/* Top Row: Sector Icon + Node Code + Operational Status */}
+                    {/* Top Row: Sector Icon + Node Code + Status */}
                     <foreignObject x={8} y={6} width={w - 16} height={17}>
-                      <div className="flex items-center justify-between text-[11px] leading-none text-slate-100">
-                        <span className="flex items-center gap-1 font-mono font-semibold">
+                      <div className="flex items-center justify-between text-[11px] leading-none text-[#292D25]">
+                        <span className="flex items-center gap-1 font-mono font-medium">
                           <span style={{ color: CLUSTER_ACCENT[node.category] }}>
                             <CategoryIcon category={node.category} />
                           </span>
                           <span>{node.code}</span>
                         </span>
                         <span
-                          className="font-mono text-[10px] font-bold tracking-wide"
-                          style={{ color: palette.text }}
+                          className="font-mono text-[10px] font-semibold tracking-wide"
+                          style={{ color: badgeTextColor }}
                         >
                           {overlayBadge}
                         </span>
                       </div>
                     </foreignObject>
 
-                    {/* Middle Row: Readable Intelligently Shortened Asset Name */}
+                    {/* Middle Row: Short Asset Name */}
                     {!isCompactZoom && (
                       <text
                         x={8}
                         y={35}
-                        fill="#e2e8f0"
+                        fill="#292D25"
                         fontSize="10.2"
-                        fontWeight="600"
-                        fontFamily="Plus Jakarta Sans, sans-serif"
+                        fontWeight="500"
+                        fontFamily="DM Sans, sans-serif"
                       >
                         {shortName}
                       </text>
@@ -1102,24 +1105,24 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                       <text
                         x={8}
                         y={46}
-                        fill="#94a3b8"
+                        fill="#77796E"
                         fontSize="8"
-                        fontFamily="JetBrains Mono, monospace"
+                        fontFamily="IBM Plex Mono, monospace"
                       >
                         {node.capacity}
-                        {node.unit} · Crit {critScore.toFixed(0)} · Bkp{' '}
+                        {node.unit} · C {critScore.toFixed(0)} · Bkp{' '}
                         {liveState?.backupRemaining ?? node.backupRemainingTicks}t
                       </text>
                     )}
 
-                    {/* Bottom Health Bar + Small Capacity Indicator + Percentage Output */}
+                    {/* Bottom Health Bar + Capacity + Percentage */}
                     <rect
                       x={8}
                       y={h - 13}
                       width={w - 86}
-                      height={4.5}
+                      height={4}
                       rx={2}
-                      fill="rgba(15, 23, 42, 0.92)"
+                      fill="#E5E2D7"
                     />
                     <rect
                       x={8}
@@ -1133,7 +1136,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                           )) /
                           100
                       )}
-                      height={4.5}
+                      height={4}
                       rx={2}
                       fill={barFill}
                     />
@@ -1141,9 +1144,9 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                       x={w - 40}
                       y={h - 8.5}
                       textAnchor="end"
-                      fill="#94a3b8"
+                      fill="#77796E"
                       fontSize="8.2"
-                      fontFamily="JetBrains Mono, monospace"
+                      fontFamily="IBM Plex Mono, monospace"
                     >
                       {node.capacity}
                       {node.unit}
@@ -1152,9 +1155,9 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                       x={w - 8}
                       y={h - 8.5}
                       textAnchor="end"
-                      fill="#f1f5f9"
+                      fill="#292D25"
                       fontSize="9.5"
-                      fontFamily="JetBrains Mono, monospace"
+                      fontFamily="IBM Plex Mono, monospace"
                       fontWeight="600"
                     >
                       {isCompactZoom ? `${pct}%` : overlayMetricLabel}
@@ -1164,29 +1167,29 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                     {(isOriginFault || isRepairing || hasGen) &&
                       (() => {
                         const tags: Array<{ label: string; width: number; fill: string }> = [];
-                        if (isOriginFault) tags.push({ label: 'FAULT', width: 44, fill: '#dc2626' });
-                        if (isRepairing) tags.push({ label: 'CREW', width: 38, fill: '#0284c7' });
-                        if (hasGen) tags.push({ label: 'GEN', width: 34, fill: '#0e7490' });
+                        if (isOriginFault) tags.push({ label: 'FAULT', width: 44, fill: '#A83E3B' });
+                        if (isRepairing) tags.push({ label: 'CREW', width: 38, fill: '#3B6E8C' });
+                        if (hasGen) tags.push({ label: 'GEN', width: 34, fill: '#777B59' });
                         let cursorX = 8;
                         return tags.map((tag) => {
-                          const x = cursorX;
+                          const tagX = cursorX;
                           cursorX += tag.width + 4;
                           return (
-                            <g key={tag.label} transform={`translate(${x}, -9)`}>
+                            <g key={tag.label} transform={`translate(${tagX}, -9)`}>
                               <rect
                                 width={tag.width}
                                 height={15}
-                                rx={3}
+                                rx={2.5}
                                 fill={tag.fill}
                               />
                               <text
                                 x={tag.width / 2}
                                 y={10.5}
                                 textAnchor="middle"
-                                fill="#ffffff"
+                                fill="#FFFEFA"
                                 fontSize="8.5"
-                                fontFamily="JetBrains Mono, monospace"
-                                fontWeight="700"
+                                fontFamily="IBM Plex Mono, monospace"
+                                fontWeight="600"
                               >
                                 {tag.label}
                               </text>
@@ -1201,53 +1204,51 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
           </g>
         </svg>
 
-        {/* Bottom-Left Edge & Status Legend Overlay */}
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 rounded border border-slate-800/90 bg-[#080D15]/92 px-2.5 py-1.5 text-[10px] text-slate-300 backdrop-blur-sm">
+        {/* Bottom-Left Compact Legend */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded border border-[#DCD9CE] bg-[#FFFEFA]/95 px-3 py-1.5 text-[10px] text-[#5C5F54] shadow-xs">
           <div className="flex flex-wrap items-center gap-3 font-mono">
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-3.5 bg-slate-500" />
-              Normal
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#4D7C5B]" />
+              Operational
             </span>
-            <span className="flex items-center gap-1.5 text-cyan-300">
-              <span className="inline-block h-0.5 w-3.5 bg-cyan-400" />
-              Critical Path
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#C28840]" />
+              Degraded
             </span>
-            <span className="flex items-center gap-1.5 text-amber-400">
-              <span className="inline-block h-0.5 w-3.5 border-t border-dashed border-amber-400" />
-              Stressed
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#B66D50]" />
+              Critical
             </span>
-            <span className="flex items-center gap-1.5 text-rose-400">
-              <span className="inline-block h-0.5 w-3.5 bg-rose-500" />
-              Failed / Severed
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#B54743]" />
+              Failed
             </span>
-            <span className="flex items-center gap-1.5 text-cyan-400">
-              <span className="inline-block h-0.5 w-3.5 border-t border-dashed border-cyan-400" />
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#3B6E8C]" />
               Recovering
             </span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[9.5px] text-slate-400">
-            <span className="text-emerald-400">Green: Operational</span>
-            <span className="text-amber-400">Amber: Degraded</span>
-            <span className="text-orange-400">Orange: Critical</span>
-            <span className="text-rose-400">Red: Failed</span>
-            <span className="text-cyan-400">Cyan: Recovering</span>
+            <span className="hidden xl:inline text-[#BDB9AA]">|</span>
+            <span className="hidden xl:flex items-center gap-1.5 text-[#5F6446]">
+              <span className="inline-block h-0.5 w-3.5 bg-[#5F6446]" />
+              Critical Path
+            </span>
           </div>
         </div>
 
         {/* Bottom-Right Compact Interactive Minimap */}
         {showMinimap && (
-          <div className="absolute bottom-2.5 right-2.5 z-10 w-40 rounded border border-slate-700/90 bg-[#080D15]/95 p-1.5 shadow-lg backdrop-blur-sm">
-            <div className="mb-1 flex items-center justify-between text-[9.5px] font-medium text-slate-400">
+          <div className="absolute bottom-3 right-3 z-10 w-40 rounded border border-[#DCD9CE] bg-[#FFFEFA] p-1.5 shadow-sm">
+            <div className="mb-1 flex items-center justify-between text-[9.5px] font-medium text-[#77796E]">
               <span className="flex items-center gap-1">
-                <LayoutGrid className="h-2.5 w-2.5 text-cyan-400" />
-                Overview
+                <LayoutGrid className="h-2.5 w-2.5 text-[#777B59]" />
+                Network Map
               </span>
-              <span className="font-mono text-[8.5px] text-slate-500">Click pan</span>
+              <span className="font-mono text-[8.5px]">Click pan</span>
             </div>
             <svg
               viewBox={`0 0 ${WORLD_WIDTH} ${WORLD_HEIGHT}`}
               onClick={handleMinimapNav}
-              className="h-20 w-full cursor-pointer rounded border border-slate-800 bg-[#070C14]"
+              className="h-20 w-full cursor-pointer rounded border border-[#DCD9CE] bg-[#F5F3EB]"
             >
               {CLUSTER_ZONES.map((z) => (
                 <rect
@@ -1256,8 +1257,8 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                   y={z.y}
                   width={z.width}
                   height={z.height}
-                  fill="rgba(30,41,59,0.28)"
-                  stroke="rgba(148,163,184,0.22)"
+                  fill="#FFFEFA"
+                  stroke="#DCD9CE"
                   strokeWidth={6}
                 />
               ))}
@@ -1277,7 +1278,7 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                     height={32}
                     rx={6}
                     fill={col}
-                    stroke={sel ? '#ffffff' : 'none'}
+                    stroke={sel ? '#292D25' : 'none'}
                     strokeWidth={sel ? 10 : 0}
                   />
                 );
@@ -1287,8 +1288,8 @@ export const NetworkGraph: React.FC<NetworkGraphProps> = ({
                 y={viewWorldY}
                 width={viewWorldW}
                 height={viewWorldH}
-                fill="rgba(34, 211, 238, 0.08)"
-                stroke="#22d3ee"
+                fill="rgba(119, 123, 89, 0.14)"
+                stroke="#777B59"
                 strokeWidth={10}
               />
             </svg>

@@ -33,6 +33,10 @@ export interface Param2EmbeddingResult {
   embeddings: number[][];
   dimensions: number;
   httpStatus?: number | null;
+  latencyMs?: number;
+  attempts?: number;
+  initialError?: string;
+  retrySucceeded?: boolean;
   error?: string;
 }
 
@@ -157,104 +161,154 @@ export async function generateParam2Embeddings(
     };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const MAX_ATTEMPTS = 2;
+  const REQUEST_TIMEOUT_MS = 20000;
+  let lastError = 'Unknown network failure';
+  let initialError: string | undefined;
+  let lastHttpStatus: number | null = null;
+  let attemptsUsed = 0;
+  const startedAt = performance.now();
 
-  try {
-    const payload: Record<string, unknown> = {
-      input: texts,
-      model: modelId,
-    };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    attemptsUsed = attempt;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-    const response = await fetch(parsed.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      return {
-        success: false,
-        provider: 'unavailable',
-        embeddings: [],
-        dimensions: 0,
-        httpStatus: response.status,
-        error: `Param 2 endpoint returned HTTP ${response.status}: ${errBody.slice(0, 180) || response.statusText}`,
+    try {
+      const payload: Record<string, unknown> = {
+        input: texts,
+        model: modelId,
       };
-    }
 
-    const json = (await response.json()) as Record<string, unknown>;
-    let vectors: number[][] = [];
-
-    const isNumericVector = (v: unknown): v is number[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((n) => typeof n === 'number' && Number.isFinite(n));
-
-    // Support OpenAI-compatible ({ data: [{ index, embedding }] }) or flat vector payloads without fabricating
-    if (Array.isArray(json.data)) {
-      const sortedData = [...json.data].sort((a, b) => {
-        const ai =
-          typeof (a as { index?: unknown }).index === 'number'
-            ? (a as { index: number }).index
-            : 0;
-        const bi =
-          typeof (b as { index?: unknown }).index === 'number'
-            ? (b as { index: number }).index
-            : 0;
-        return ai - bi;
+      const response = await fetch(parsed.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
       });
-      vectors = sortedData
-        .map((item) => (item as { embedding?: unknown }).embedding)
-        .filter(isNumericVector);
-    } else if (Array.isArray(json.embeddings)) {
-      vectors = json.embeddings.filter(isNumericVector);
-    } else if (isNumericVector(json.embedding)) {
-      vectors = [json.embedding];
-    }
 
-    const expectedDim = vectors[0]?.length ?? 0;
-    if (
-      vectors.length !== texts.length ||
-      expectedDim === 0 ||
-      vectors.some((v) => v.length !== expectedDim)
-    ) {
+      lastHttpStatus = response.status;
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        lastError = `Param 2 endpoint returned HTTP ${response.status}: ${errBody.slice(0, 180) || response.statusText}`;
+        if (attempt === 1) initialError = lastError;
+        const retryable =
+          response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504;
+        if (retryable && attempt < MAX_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+        return {
+          success: false,
+          provider: 'unavailable',
+          embeddings: [],
+          dimensions: 0,
+          httpStatus: response.status,
+          latencyMs: Math.round(performance.now() - startedAt),
+          attempts: attemptsUsed,
+          initialError,
+          retrySucceeded: false,
+          error: lastError,
+        };
+      }
+
+      const json = (await response.json()) as Record<string, unknown>;
+      let vectors: number[][] = [];
+
+      const isNumericVector = (v: unknown): v is number[] =>
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((n) => typeof n === 'number' && Number.isFinite(n));
+
+      // Support OpenAI-compatible ({ data: [{ index, embedding }] }) or flat vector payloads without fabricating
+      if (Array.isArray(json.data)) {
+        const sortedData = [...json.data].sort((a, b) => {
+          const ai =
+            typeof (a as { index?: unknown }).index === 'number'
+              ? (a as { index: number }).index
+              : 0;
+          const bi =
+            typeof (b as { index?: unknown }).index === 'number'
+              ? (b as { index: number }).index
+              : 0;
+          return ai - bi;
+        });
+        vectors = sortedData
+          .map((item) => (item as { embedding?: unknown }).embedding)
+          .filter(isNumericVector);
+      } else if (Array.isArray(json.embeddings)) {
+        vectors = json.embeddings.filter(isNumericVector);
+      } else if (isNumericVector(json.embedding)) {
+        vectors = [json.embedding];
+      }
+
+      const expectedDim = vectors[0]?.length ?? 0;
+      if (
+        vectors.length !== texts.length ||
+        expectedDim === 0 ||
+        vectors.some((v) => v.length !== expectedDim)
+      ) {
+        const schemaErr =
+          'Param 2 endpoint response did not match expected embedding vector array schema.';
+        return {
+          success: false,
+          provider: 'unavailable',
+          embeddings: [],
+          dimensions: 0,
+          httpStatus: response.status,
+          latencyMs: Math.round(performance.now() - startedAt),
+          attempts: attemptsUsed,
+          initialError: initialError ?? schemaErr,
+          retrySucceeded: false,
+          error: schemaErr,
+        };
+      }
+
       return {
-        success: false,
-        provider: 'unavailable',
-        embeddings: [],
-        dimensions: 0,
+        success: true,
+        provider: 'param2_live',
+        embeddings: vectors,
+        dimensions: expectedDim,
         httpStatus: response.status,
-        error:
-          'Param 2 endpoint response did not match expected embedding vector array schema.',
+        latencyMs: Math.round(performance.now() - startedAt),
+        attempts: attemptsUsed,
+        initialError,
+        retrySucceeded: attemptsUsed > 1,
       };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unknown network failure';
+      lastError = `Param 2 request failed: ${message}`;
+      if (attempt === 1) initialError = lastError;
+      lastHttpStatus = null;
+      if (attempt < MAX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+    } finally {
+      clearTimeout(timeout);
     }
-
-    return {
-      success: true,
-      provider: 'param2_live',
-      embeddings: vectors,
-      dimensions: expectedDim,
-      httpStatus: response.status,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown network failure';
-    return {
-      success: false,
-      provider: 'unavailable',
-      embeddings: [],
-      dimensions: 0,
-      httpStatus: null,
-      error: `Param 2 request failed: ${message}`,
-    };
-  } finally {
-    clearTimeout(timeout);
   }
+
+  return {
+    success: false,
+    provider: 'unavailable',
+    embeddings: [],
+    dimensions: 0,
+    httpStatus: lastHttpStatus,
+    latencyMs: Math.round(performance.now() - startedAt),
+    attempts: attemptsUsed,
+    initialError,
+    retrySucceeded: false,
+    error: lastError,
+  };
 }
 
 /**

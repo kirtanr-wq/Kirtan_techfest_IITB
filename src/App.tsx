@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   BarChart3,
   BookOpen,
   CheckCircle2,
   Cpu,
-  FlaskConical,
   History,
   Languages,
   Layers,
   LayoutDashboard,
   Network,
-  ShieldAlert,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import type { SimulationHistoryEntry } from '../server/store.ts';
@@ -19,24 +17,19 @@ import {
   DigitalTwinModule,
   type PlaybackSpeed,
 } from './components/DigitalTwinModule.tsx';
-import { FailureIntelModule } from './components/FailureIntelModule.tsx';
 import { FieldIntelModule } from './components/FieldIntelModule.tsx';
 import { LandingIntro } from './components/LandingIntro.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
 import { MethodologyEvalModule } from './components/MethodologyEvalModule.tsx';
 import { OverviewDashboardModule } from './components/OverviewDashboardModule.tsx';
 import { RecoveryOptModule } from './components/RecoveryOptModule.tsx';
-import { ResilienceLabModule } from './components/ResilienceLabModule.tsx';
 import { ScenarioSelectionModule } from './components/ScenarioSelectionModule.tsx';
 import { SimulationHistoryModule } from './components/SimulationHistoryModule.tsx';
 import { SimulationResultsModule } from './components/SimulationResultsModule.tsx';
 import {
   ConfirmActionModal,
-  WorkflowStepper,
   type ConfirmActionConfig,
   type ModuleTab,
-  type WorkflowStageDef,
-  type WorkflowStageNumber,
 } from './components/WorkflowChrome.tsx';
 import {
   DEFAULT_CONSTRAINTS,
@@ -64,7 +57,6 @@ interface NavSectionGroup {
   items: Array<{
     id: ModuleTab;
     label: string;
-    subtitle: string;
   }>;
 }
 
@@ -72,31 +64,14 @@ const NAV_GROUPS: NavSectionGroup[] = [
   {
     section: 'WORKSPACE',
     items: [
-      { id: 'overview', label: 'Overview Dashboard', subtitle: '01 · Live baseline & entry' },
-      { id: 'scenarios', label: 'Scenario Selection', subtitle: '02 · Choose & load fault set' },
-      { id: 'twin', label: 'City Digital Twin', subtitle: '03/05/06 · Graph & playback' },
-    ],
-  },
-  {
-    section: 'ANALYSIS',
-    items: [
-      { id: 'failure', label: 'Failure Intelligence', subtitle: '04 · Clusters & dominoes' },
-      { id: 'lab', label: 'Resilience Lab', subtitle: 'Monte Carlo & designs' },
-      { id: 'field', label: 'Field Intelligence', subtitle: 'EN / HI / GU Param 2' },
-    ],
-  },
-  {
-    section: 'RESPONSE',
-    items: [
-      { id: 'recovery', label: 'Recovery Optimisation', subtitle: '07 · Crew dispatch plan' },
-      { id: 'results', label: 'Simulation Results', subtitle: '08 · Before/after impact' },
-    ],
-  },
-  {
-    section: 'RECORDS',
-    items: [
-      { id: 'history', label: 'Simulation History', subtitle: 'Saved runs & logs' },
-      { id: 'methodology', label: 'Methodology & Evaluation', subtitle: 'Equations & benchmark' },
+      { id: 'twin', label: 'Digital Twin' },
+      { id: 'overview', label: 'City Overview' },
+      { id: 'scenarios', label: 'Scenario Simulation' },
+      { id: 'field', label: 'Field Intelligence' },
+      { id: 'recovery', label: 'Recovery Optimisation' },
+      { id: 'results', label: 'Simulation Results' },
+      { id: 'history', label: 'Simulation History' },
+      { id: 'methodology', label: 'Methodology & Evaluation' },
     ],
   },
 ];
@@ -107,7 +82,6 @@ const PERSIST_STORAGE_KEY = 'cascade_twin_state_v1';
 
 interface PersistedAppState {
   activeTab: ModuleTab;
-  activeWorkflowStage: WorkflowStageNumber;
   scenarioId: string;
   faults: FaultInjection[];
   horizonTicks: number;
@@ -125,28 +99,23 @@ function loadPersistedState(): Partial<PersistedAppState> {
     const raw = window.localStorage.getItem(PERSIST_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
-    const validTabs: ModuleTab[] = [
-      'overview',
-      'scenarios',
-      'twin',
-      'failure',
-      'lab',
-      'field',
-      'recovery',
-      'results',
-      'history',
-      'methodology',
-    ];
+    const normalizeTab = (tab: unknown): ModuleTab | undefined => {
+      if (tab === 'failure') return 'scenarios';
+      if (tab === 'lab') return 'recovery';
+      const validTabs: ModuleTab[] = [
+        'twin',
+        'overview',
+        'scenarios',
+        'field',
+        'recovery',
+        'results',
+        'history',
+        'methodology',
+      ];
+      return validTabs.includes(tab as ModuleTab) ? (tab as ModuleTab) : undefined;
+    };
     return {
-      activeTab: validTabs.includes(parsed.activeTab as ModuleTab)
-        ? parsed.activeTab
-        : undefined,
-      activeWorkflowStage:
-        typeof parsed.activeWorkflowStage === 'number' &&
-        parsed.activeWorkflowStage >= 1 &&
-        parsed.activeWorkflowStage <= 8
-          ? (parsed.activeWorkflowStage as WorkflowStageNumber)
-          : undefined,
+      activeTab: normalizeTab(parsed.activeTab),
       scenarioId:
         typeof parsed.scenarioId === 'string' ? parsed.scenarioId : undefined,
       faults: Array.isArray(parsed.faults) ? parsed.faults : undefined,
@@ -191,19 +160,15 @@ function loadPersistedState(): Partial<PersistedAppState> {
   }
 }
 
-function NavIcon({ id }: { id: ModuleTab }) {
-  const cls = 'h-4 w-4 shrink-0';
+function NavIcon({ id, active }: { id: ModuleTab; active: boolean }) {
+  const cls = `h-4 w-4 shrink-0 ${active ? 'text-[#777B59]' : 'text-[#77796E]'}`;
   switch (id) {
+    case 'twin':
+      return <Network className={cls} />;
     case 'overview':
       return <LayoutDashboard className={cls} />;
     case 'scenarios':
       return <Layers className={cls} />;
-    case 'twin':
-      return <Network className={cls} />;
-    case 'failure':
-      return <ShieldAlert className={cls} />;
-    case 'lab':
-      return <FlaskConical className={cls} />;
     case 'field':
       return <Languages className={cls} />;
     case 'recovery':
@@ -214,28 +179,8 @@ function NavIcon({ id }: { id: ModuleTab }) {
       return <History className={cls} />;
     case 'methodology':
       return <BookOpen className={cls} />;
-  }
-}
-
-function stageForTab(
-  tab: ModuleTab,
-  currentTwinStage: WorkflowStageNumber
-): WorkflowStageNumber {
-  switch (tab) {
-    case 'overview':
-      return 1;
-    case 'scenarios':
-      return 2;
-    case 'twin':
-      return currentTwinStage === 5 || currentTwinStage === 6 ? currentTwinStage : 3;
-    case 'failure':
-      return 4;
-    case 'recovery':
-      return 7;
-    case 'results':
-      return 8;
     default:
-      return currentTwinStage;
+      return <Network className={cls} />;
   }
 }
 
@@ -279,12 +224,7 @@ export default function App() {
   const defaultPreset = WORKFLOW_SCENARIOS[1]; // Power Cascade
 
   const [activeTab, setActiveTab] = useState<ModuleTab>(
-    initialPersisted.activeTab ?? 'overview'
-  );
-  const [activeWorkflowStage, setActiveWorkflowStage] =
-    useState<WorkflowStageNumber>(initialPersisted.activeWorkflowStage ?? 1);
-  const [visitedModules, setVisitedModules] = useState<Set<ModuleTab>>(
-    () => new Set([initialPersisted.activeTab ?? 'overview'])
+    initialPersisted.activeTab ?? 'twin'
   );
 
   const [scenarioId, setScenarioId] = useState<string>(
@@ -332,16 +272,8 @@ export default function App() {
     setFeedbackNotice({ message, tone });
   };
 
-  // Navigate to tab and update workflow tracking
-  const navigateTo = (
-    tab: ModuleTab,
-    explicitStage?: WorkflowStageNumber
-  ) => {
+  const navigateTo = (tab: ModuleTab) => {
     setActiveTab(tab);
-    setVisitedModules((prev) => new Set(prev).add(tab));
-    setActiveWorkflowStage((prevStage) =>
-      explicitStage ?? stageForTab(tab, prevStage)
-    );
   };
 
   const handleIntroComplete = useCallback(() => {
@@ -358,7 +290,7 @@ export default function App() {
     setShowIntro(false);
   }, []);
 
-  const handleEnterPlatform = (targetTab: ModuleTab = 'overview') => {
+  const handleEnterPlatform = (targetTab: ModuleTab = 'twin') => {
     if (returnTimerRef.current !== null) {
       window.clearTimeout(returnTimerRef.current);
       returnTimerRef.current = null;
@@ -441,17 +373,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    const body = document.body;
-    if (showLanding) {
-      root.classList.remove('dark');
-      body.style.backgroundColor = '#F5F3EB';
-      body.style.color = '#292D25';
-    } else {
-      root.classList.add('dark');
-      body.style.backgroundColor = '#0B111B';
-      body.style.color = '#F1F5F9';
-    }
+    document.documentElement.classList.remove('dark');
+    document.body.style.backgroundColor = '#F5F3EB';
+    document.body.style.color = '#292D25';
   }, [showLanding]);
 
   // Persist active simulation & navigation state across page refreshes
@@ -459,7 +383,6 @@ export default function App() {
     try {
       const payload: PersistedAppState = {
         activeTab,
-        activeWorkflowStage,
         scenarioId,
         faults,
         horizonTicks,
@@ -476,7 +399,6 @@ export default function App() {
     }
   }, [
     activeTab,
-    activeWorkflowStage,
     scenarioId,
     faults,
     horizonTicks,
@@ -594,10 +516,8 @@ export default function App() {
     ]
   );
 
-  // Authoritative live simulation state shared across all modules
-  const activeSim = twinSim;
   const currentSnap =
-    activeSim.ticks[Math.min(currentTick, activeSim.ticks.length - 1)];
+    twinSim.ticks[Math.min(currentTick, twinSim.ticks.length - 1)];
 
   const twinRepairingNodeIds = manualRepairs
     .filter((r) => currentTick >= r.startTick && currentTick < r.endTick)
@@ -610,33 +530,6 @@ export default function App() {
         .map((g) => g.nodeId),
     [currentSnap.generatorStates]
   );
-
-  // Completed stages derived dynamically from actual simulation state
-  const completedStages = useMemo(() => {
-    const done = new Set<WorkflowStageNumber>();
-    if (visitedModules.has('overview')) done.add(1);
-    if (visitedModules.has('scenarios') || scenarioId !== '') done.add(2);
-    if (visitedModules.has('twin')) done.add(3);
-    if (visitedModules.has('failure')) done.add(4);
-    if (faults.length > 0) done.add(5);
-    if (currentTick > 0) done.add(6);
-    if (
-      manualRepairs.length > 0 ||
-      activeGenerators.length > 0 ||
-      visitedModules.has('recovery')
-    )
-      done.add(7);
-    if (visitedModules.has('results') || history.length > 0) done.add(8);
-    return done;
-  }, [
-    visitedModules,
-    scenarioId,
-    faults.length,
-    currentTick,
-    manualRepairs.length,
-    activeGenerators.length,
-    history.length,
-  ]);
 
   const handleApplyOptimizedSchedule = () => {
     const strategyEval = optimization.strategies[activeStrategy];
@@ -676,7 +569,7 @@ export default function App() {
           } (${genAssignments.map((g) => g.nodeCode).join(', ')})`
         : '';
     showFeedback(
-      `Executed ${strategyEval.strategyName} recovery plan (${scheduled.length} crew dispatch task${scheduled.length === 1 ? '' : 's'}${genSummary}).`,
+      `Executed ${strategyEval.strategyName} plan (${scheduled.length} repair task${scheduled.length === 1 ? '' : 's'}${genSummary}).`,
       'success'
     );
   };
@@ -746,7 +639,7 @@ export default function App() {
     setSelectedNodeId(found.faults[0]?.nodeId ?? 'E-01');
     setCurrentTick(found.faults.length === 0 ? 0 : 6);
     setIsPlaying(false);
-    showFeedback(`Loaded scenario "${found.name}" (${found.faults.length} fault(s)).`, 'success');
+    showFeedback(`Loaded "${found.name}" (${found.faults.length} fault(s)).`, 'success');
   };
 
   const handleTriggerFault = (
@@ -794,7 +687,6 @@ export default function App() {
       ];
     });
     setSelectedNodeId(nodeId);
-    setActiveWorkflowStage(6);
     showFeedback(
       `Triggered ${Math.round(severity * 100)}% fault on ${nodeId} at T+${startAtTick ?? 0}.`,
       'info'
@@ -842,7 +734,7 @@ export default function App() {
     });
     setCurrentTick(0);
     setIsPlaying(false);
-    showFeedback(`Simulation reset to ${activeDemo.name} at T+0.`, 'info');
+    showFeedback(`Reset ${activeDemo.name} to T+0.`, 'info');
   };
 
   const handleInjectVulnerability = (nodeIds: string[]) => {
@@ -860,20 +752,14 @@ export default function App() {
     );
     setSelectedNodeId(nodeIds[0] ?? 'E-01');
     setCurrentTick(6);
-    navigateTo('twin', 6);
-    showFeedback(
-      `Simulated critical vulnerability fault on ${nodeIds.join(', ')}.`,
-      'info'
-    );
+    navigateTo('twin');
+    showFeedback(`Simulated fault on ${nodeIds.join(', ')}.`, 'info');
   };
 
   const handleInspectRecommendedFault = (nodeId: string) => {
     setSelectedNodeId(nodeId);
-    navigateTo('twin', 5);
-    showFeedback(
-      `Focused ${nodeId} in City Digital Twin for inspection and hypothetical preview.`,
-      'info'
-    );
+    navigateTo('twin');
+    showFeedback(`Focused ${nodeId} in City Digital Twin.`, 'info');
   };
 
   const handleSaveRun = async () => {
@@ -915,11 +801,11 @@ export default function App() {
         };
         setHistory(json.history);
         showFeedback(
-          `Saved simulation "${json.entry.scenarioName}" (${json.entry.id}) to Simulation History.`,
+          `Saved "${json.entry.scenarioName}" (${json.entry.id}) to history.`,
           'success'
         );
       } else {
-        showFeedback('Failed to save simulation to backend store.', 'error');
+        showFeedback('Failed to save simulation.', 'error');
       }
     } catch {
       showFeedback('Network error while saving simulation.', 'error');
@@ -962,18 +848,13 @@ export default function App() {
     );
     setCurrentTick(entry.currentTick ?? 6);
     setIsPlaying(false);
-    navigateTo('twin', 6);
+    navigateTo('twin');
     showFeedback(
-      `Reopened saved simulation "${entry.scenarioName}" (${entry.id}).`,
+      `Reopened "${entry.scenarioName}" (${entry.id}).`,
       'success'
     );
   };
 
-  const handleSelectWorkflowStage = (stageDef: WorkflowStageDef) => {
-    navigateTo(stageDef.targetTab, stageDef.stage);
-  };
-
-  const highestRiskNode = vulnerability.topNodes[0];
   const failedNodesCount = Object.values(currentSnap.nodeStates).filter(
     (s) => s.status === 'FAILED'
   ).length;
@@ -994,13 +875,14 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden bg-[#080E17] text-slate-100 flex flex-col lg:flex-row">
+    <div className="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden lg:overflow-hidden bg-[#F5F3EB] text-[#292D25] flex flex-col lg:flex-row">
       {introOverlay}
-      {/* Left Navigation Sidebar */}
-      <aside className="w-full shrink-0 border-b border-slate-800/90 bg-[#0D1522] lg:w-[240px] xl:w-[264px] min-[1400px]:w-[286px] lg:border-b-0 lg:border-r lg:h-full lg:overflow-y-auto flex flex-col justify-between">
-        <div className="p-4 space-y-4">
-          {/* Brand Wordmark (serves as Home navigation to Landing Page) */}
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-3 lg:block">
+
+      {/* Clean Left Navigation Sidebar */}
+      <aside className="w-full shrink-0 border-b border-[#DCD9CE] bg-[#FFFEFA] lg:w-[236px] xl:w-[248px] lg:border-b-0 lg:border-r lg:h-full lg:overflow-y-auto flex flex-col justify-between">
+        <div className="p-4 space-y-5">
+          {/* Brand Wordmark (Home navigation to Landing Page) */}
+          <div className="flex items-center justify-between border-b border-[#DCD9CE] pb-3.5 lg:block">
             <a
               href="/"
               onClick={(e) => {
@@ -1008,26 +890,26 @@ export default function App() {
                 handleReturnToLanding();
               }}
               aria-label="Return to CASCADE Landing Page"
-              className="inline-block text-lg font-bold tracking-tight text-slate-50 transition-colors hover:text-[#E6E2D6] whitespace-nowrap"
+              className="inline-block font-display text-lg font-semibold tracking-tight text-[#292D25] transition-colors hover:text-[#777B59] whitespace-nowrap"
             >
               CASCADE
             </a>
-            <div className="text-[11px] text-slate-400">
-              Navapur Infrastructure Twin
+            <div className="text-[11px] text-[#77796E]">
+              Navapur Infrastructure
             </div>
           </div>
 
-          {/* 4 Structured Sidebar Sections (10 Modules) */}
+          {/* 4 Navigation Groups (10 Modules) */}
           <nav
             aria-label="Primary Modules"
-            className="flex gap-3 overflow-x-auto lg:flex-col lg:gap-3.5"
+            className="flex gap-3 overflow-x-auto lg:flex-col lg:gap-4"
           >
             {NAV_GROUPS.map((group) => (
               <div
                 key={group.section}
-                className="flex items-center gap-1 lg:flex-col lg:items-stretch lg:gap-1"
+                className="flex items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5"
               >
-                <div className="hidden lg:block px-2 text-[10px] font-semibold tracking-wider text-slate-500">
+                <div className="hidden lg:block px-2.5 pb-1 text-[10px] font-medium tracking-[0.08em] text-[#77796E]">
                   {group.section}
                 </div>
                 {group.items.map((item) => {
@@ -1037,21 +919,14 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => navigateTo(item.id)}
-                      className={`flex items-center gap-2.5 rounded-md px-3 py-1.5 text-left transition-colors whitespace-nowrap shrink-0 ${
+                      className={`flex items-center gap-2.5 rounded px-2.5 py-2 text-left text-[13px] transition-colors whitespace-nowrap shrink-0 ${
                         active
-                          ? 'bg-cyan-950/50 text-cyan-300 border border-cyan-500/30'
-                          : 'text-slate-400 border border-transparent hover:bg-slate-800/50 hover:text-slate-200'
+                          ? 'bg-[#ECEEE4] text-[#292D25] font-medium'
+                          : 'text-[#5C5F54] hover:bg-[#F5F3EB] hover:text-[#292D25]'
                       }`}
                     >
-                      <NavIcon id={item.id} />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold leading-tight">
-                          {item.label}
-                        </div>
-                        <div className="hidden lg:block text-[10px] text-slate-500 truncate">
-                          {item.subtitle}
-                        </div>
-                      </div>
+                      <NavIcon id={item.id} active={active} />
+                      <span className="truncate">{item.label}</span>
                     </button>
                   );
                 })}
@@ -1060,69 +935,60 @@ export default function App() {
           </nav>
         </div>
 
-        {/* City Resilience Footer Summary inside Sidebar */}
-        <div className="hidden lg:block border-t border-slate-800/80 p-4 space-y-2 text-xs">
-          <div className="flex items-center gap-1.5 font-medium text-slate-300">
-            <Activity className="h-3.5 w-3.5 text-cyan-400" />
-            City Resilience Summary
+        {/* Minimal City Condition Footer */}
+        <div className="hidden lg:flex items-center justify-between border-t border-[#DCD9CE] px-4 py-3 font-mono text-[11px] tabular-nums">
+          <div>
+            <span className="block text-[10px] text-[#77796E]">Resilience</span>
+            <span
+              className={`font-medium ${
+                currentSnap.essentialServiceAvailability >= 85
+                  ? 'text-[#3F6E4F]'
+                  : currentSnap.essentialServiceAvailability >= 60
+                  ? 'text-[#B66D50]'
+                  : 'text-[#A83E3B]'
+              }`}
+            >
+              {currentSnap.essentialServiceAvailability.toFixed(1)}%
+            </span>
           </div>
-          <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-            <div>
-              <span className="block text-slate-500">Resilience</span>
-              <span className="text-emerald-400 font-semibold tabular-nums">
-                {currentSnap.essentialServiceAvailability.toFixed(1)}%
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-500">Failed Nodes</span>
-              <span
-                className={`font-semibold tabular-nums ${
-                  failedNodesCount > 0 ? 'text-rose-400' : 'text-slate-300'
-                }`}
-              >
-                {failedNodesCount} / {baseNodes.length}
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-500">Peak Risk</span>
-              <span className="text-amber-400 font-semibold tabular-nums">
-                {highestRiskNode.code} · {highestRiskNode.criticalityScore.toFixed(0)}
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-500">Strategy</span>
-              <span className="text-cyan-400 font-semibold">
-                {activeStrategy} (+{optimization.cascadeAdvantageVsFcfs.toFixed(0)}%)
-              </span>
-            </div>
-          </div>
-          <div className="text-[10px] text-slate-500">
-            Synthetic model · 24 nodes · {baseEdges.length} edges
+          <div className="text-right">
+            <span className="block text-[10px] text-[#77796E]">Failed</span>
+            <span
+              className={`font-medium ${
+                failedNodesCount > 0 ? 'text-[#A83E3B]' : 'text-[#292D25]'
+              }`}
+            >
+              {failedNodesCount} / {baseNodes.length}
+            </span>
           </div>
         </div>
       </aside>
 
-      {/* Main Command Viewport */}
+      {/* Main Workspace Area */}
       <div className="min-w-0 flex-1 flex flex-col lg:h-full lg:overflow-hidden">
-        {/* Top Context Header */}
-        <header className="shrink-0 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/90 bg-[#0D1522]/90 px-4 py-2">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">Navapur Operations</span>
-            <span className="text-slate-600">/</span>
-            <span className="font-semibold text-slate-100">
+        {/* Compact Top Bar */}
+        <header className="shrink-0 flex flex-wrap items-center justify-between gap-4 border-b border-[#DCD9CE] bg-[#FFFEFA] px-5 py-2.5">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <span className="text-[#77796E] whitespace-nowrap">Navapur</span>
+            <span className="text-[#BDB9AA]">/</span>
+            <span className="font-medium text-[#292D25] whitespace-nowrap">
               {currentModuleMeta.label}
             </span>
-            <span className="hidden sm:inline text-slate-600">·</span>
-            <span className="hidden sm:inline text-slate-400">
+            <span className="hidden sm:inline text-[#BDB9AA]">·</span>
+            <span className="hidden sm:inline text-[#77796E] truncate max-w-[260px]">
               {currentScenarioName}
+            </span>
+            <span className="hidden md:inline text-[#BDB9AA]">·</span>
+            <span className="hidden md:inline font-mono text-[11px] text-[#77796E] tabular-nums whitespace-nowrap">
+              T+{Math.min(currentTick, horizonTicks)}/{horizonTicks}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => navigateTo('scenarios', 2)}
-              className="rounded-md border border-slate-700 bg-[#0B111B] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-cyan-500/40 whitespace-nowrap"
+              onClick={() => navigateTo('scenarios')}
+              className="rounded border border-[#DCD9CE] bg-[#FFFEFA] px-3 py-1.5 text-xs font-medium text-[#292D25] hover:border-[#777B59] hover:bg-[#F5F3EB] transition-colors whitespace-nowrap"
             >
               Switch Scenario
             </button>
@@ -1134,35 +1000,29 @@ export default function App() {
                   description: `Reset ${currentScenarioName} back to T+0 and discard applied manual repairs.`,
                   consequence:
                     'Active simulation tick returns to T+0 and manual crew dispatches will be cleared.',
-                  confirmLabel: 'Reset Current Simulation',
+                  confirmLabel: 'Reset Simulation',
                   tone: 'warning',
                   onConfirm: handleReset,
                 })
               }
-              className="rounded-md border border-slate-700 bg-[#0B111B] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded border border-[#DCD9CE] bg-[#FFFEFA] px-3 py-1.5 text-xs font-medium text-[#77796E] hover:border-[#B66D50] hover:text-[#292D25] transition-colors whitespace-nowrap shrink-0"
             >
-              Reset Current Simulation
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
             </button>
           </div>
         </header>
 
-        {/* Visible 8-Stage Workflow Stepper */}
-        <WorkflowStepper
-          activeStage={activeWorkflowStage}
-          completedStages={completedStages}
-          onSelectStage={handleSelectWorkflowStage}
-        />
-
-        {/* Truthful Post-Action Feedback Banner */}
+        {/* Quiet Post-Action Feedback Notice */}
         {feedbackNotice && (
           <div
             role="status"
-            className={`shrink-0 flex items-center justify-between gap-3 border-b px-4 py-1.5 text-xs ${
+            className={`shrink-0 flex items-center justify-between gap-3 border-b px-5 py-2 text-xs ${
               feedbackNotice.tone === 'success'
-                ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-200'
+                ? 'border-[#C9DBC9] bg-[#EEF4EF] text-[#2F533B]'
                 : feedbackNotice.tone === 'error'
-                ? 'border-rose-500/30 bg-rose-950/30 text-rose-200'
-                : 'border-cyan-500/30 bg-cyan-950/25 text-cyan-200'
+                ? 'border-[#E6C5C3] bg-[#F9ECEB] text-[#8E3230]'
+                : 'border-[#DCD9CE] bg-[#EFECE2] text-[#292D25]'
             }`}
           >
             <span className="flex items-center gap-2">
@@ -1173,7 +1033,7 @@ export default function App() {
               type="button"
               onClick={() => setFeedbackNotice(null)}
               aria-label="Dismiss notification"
-              className="text-slate-400 hover:text-slate-100"
+              className="text-[#77796E] hover:text-[#292D25]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1184,215 +1044,205 @@ export default function App() {
           className={
             activeTab === 'twin'
               ? 'min-w-0 w-full flex-1 flex flex-col overflow-y-auto lg:overflow-hidden'
-              : 'min-w-0 w-full flex-1 p-4 sm:p-5 overflow-y-auto overflow-x-hidden'
+              : 'min-w-0 w-full flex-1 px-6 py-6 overflow-y-auto overflow-x-hidden'
           }
         >
-          {activeTab === 'overview' && (
-            <OverviewDashboardModule
-              nodes={baseNodes}
-              simulation={twinSim}
-              optimization={optimization}
-              activeStrategy={activeStrategy}
-              scenarioId={scenarioId}
-              scenarioLabel={currentScenarioName}
-              faults={faults}
-              currentTick={currentTick}
-              setCurrentTick={setCurrentTick}
-              isPlaying={isPlaying}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
-              playbackSpeed={playbackSpeed}
-              onSelectScenario={handleSelectScenario}
-              onOpenDigitalTwin={(nodeId) => {
-                if (nodeId) setSelectedNodeId(nodeId);
-                navigateTo('twin', 3);
-              }}
-              onOpenRecoveryOpt={() => navigateTo('recovery', 7)}
-              onApplyOptimizedSchedule={() =>
-                setConfirmModal({
-                  title: `Execute ${activeStrategy} Recovery Plan?`,
-                  description: `Apply the ${activeStrategy} recovery crew dispatch schedule onto the live simulation.`,
-                  consequence:
-                    'Scheduled repairs will take effect from the current simulation tick.',
-                  confirmLabel: `Execute ${activeStrategy} Recovery Plan`,
-                  tone: 'primary',
-                  onConfirm: handleApplyOptimizedSchedule,
-                })
-              }
-              onResetScenario={() =>
-                setConfirmModal({
-                  title: 'Reset Current Simulation?',
-                  description: `Reset ${currentScenarioName} back to T+0.`,
-                  consequence: 'Manual repairs and timeline progress will be cleared.',
-                  confirmLabel: 'Reset Current Simulation',
-                  tone: 'warning',
-                  onConfirm: handleReset,
-                })
-              }
-              onStartNewSimulation={() => navigateTo('scenarios', 2)}
-            />
-          )}
+          <div className={activeTab === 'twin' ? 'h-full w-full flex flex-col' : 'mx-auto max-w-[1260px]'}>
+            {activeTab === 'overview' && (
+              <OverviewDashboardModule
+                nodes={baseNodes}
+                simulation={twinSim}
+                optimization={optimization}
+                activeStrategy={activeStrategy}
+                scenarioId={scenarioId}
+                scenarioLabel={currentScenarioName}
+                faults={faults}
+                currentTick={currentTick}
+                setCurrentTick={setCurrentTick}
+                isPlaying={isPlaying}
+                onTogglePlay={() => setIsPlaying((p) => !p)}
+                playbackSpeed={playbackSpeed}
+                onSelectScenario={handleSelectScenario}
+                onOpenDigitalTwin={(nodeId) => {
+                  if (nodeId) setSelectedNodeId(nodeId);
+                  navigateTo('twin');
+                }}
+                onOpenRecoveryOpt={() => navigateTo('recovery')}
+                onOpenResults={() => navigateTo('results')}
+                onApplyOptimizedSchedule={() =>
+                  setConfirmModal({
+                    title: `Execute ${activeStrategy} Recovery Plan?`,
+                    description: `Apply the ${activeStrategy} recovery crew dispatch schedule onto the live simulation.`,
+                    consequence:
+                      'Scheduled repairs will take effect from the current simulation tick.',
+                    confirmLabel: `Execute ${activeStrategy} Recovery Plan`,
+                    tone: 'primary',
+                    onConfirm: handleApplyOptimizedSchedule,
+                  })
+                }
+                onResetScenario={() =>
+                  setConfirmModal({
+                    title: 'Reset Current Simulation?',
+                    description: `Reset ${currentScenarioName} back to T+0.`,
+                    consequence: 'Manual repairs and timeline progress will be cleared.',
+                    confirmLabel: 'Reset Simulation',
+                    tone: 'warning',
+                    onConfirm: handleReset,
+                  })
+                }
+                onStartNewSimulation={() => navigateTo('scenarios')}
+              />
+            )}
 
-          {activeTab === 'scenarios' && (
-            <ScenarioSelectionModule
-              nodes={baseNodes}
-              activeScenarioId={scenarioId}
-              activeFaults={faults}
-              hasUnsavedProgress={
-                manualRepairs.length > 0 ||
-                activeGenerators.length > 0 ||
-                currentTick > 0
-              }
-              onLoadScenario={handleSelectScenario}
-              onContinueToTwin={() => navigateTo('twin', 3)}
-              requestConfirm={setConfirmModal}
-            />
-          )}
+            {activeTab === 'scenarios' && (
+              <ScenarioSelectionModule
+                nodes={baseNodes}
+                edges={baseEdges}
+                activeScenarioId={scenarioId}
+                activeFaults={faults}
+                hasUnsavedProgress={
+                  manualRepairs.length > 0 ||
+                  activeGenerators.length > 0 ||
+                  currentTick > 0
+                }
+                vulnerability={vulnerability}
+                horizonTicks={horizonTicks}
+                onChangeHorizon={setHorizonTicks}
+                onLoadScenario={handleSelectScenario}
+                onContinueToTwin={() => navigateTo('twin')}
+                onInspectNodeInTwin={handleInspectRecommendedFault}
+                onInjectVulnerability={handleInjectVulnerability}
+                requestConfirm={setConfirmModal}
+              />
+            )}
 
-          {activeTab === 'twin' && (
-            <DigitalTwinModule
-              nodes={baseNodes}
-              edges={baseEdges}
-              simulation={twinSim}
-              scenarioLabel={currentScenarioName}
-              currentTick={currentTick}
-              setCurrentTick={(tick) => {
-                setCurrentTick(tick);
-                setActiveWorkflowStage(6);
-              }}
-              isPlaying={isPlaying}
-              onTogglePlay={() => {
-                setIsPlaying((p) => !p);
-                setActiveWorkflowStage(6);
-              }}
-              playbackSpeed={playbackSpeed}
-              onChangePlaybackSpeed={setPlaybackSpeed}
-              selectedNodeId={selectedNodeId}
-              onSelectNode={setSelectedNodeId}
-              faults={faults}
-              onTriggerFault={(nid, sev, dur) =>
-                handleTriggerFault(nid, sev, undefined, dur ?? 0, currentTick)
-              }
-              onRestoreNode={handleInitiateNodeRecovery}
-              onResetScenario={handleReset}
-              onSaveRun={() => void handleSaveRun()}
-              savingRun={savingRun}
-              history={history}
-              repairingNodeIds={twinRepairingNodeIds}
-              activeGeneratorNodeIds={activeGeneratorNodeIds}
-              portableGenerators={activeGenerators}
-              generatorLimit={constraints.portableGenerators}
-              onToggleGenerator={handleToggleGenerator}
-              criticalityScores={criticalityScores}
-              activeWorkflowStage={activeWorkflowStage}
-              onOpenFailureIntel={() => navigateTo('failure', 4)}
-              onOpenRecoveryOpt={() => navigateTo('recovery', 7)}
-              onOpenResults={() => navigateTo('results', 8)}
-              requestConfirm={setConfirmModal}
-            />
-          )}
+            {activeTab === 'twin' && (
+              <DigitalTwinModule
+                nodes={baseNodes}
+                edges={baseEdges}
+                simulation={twinSim}
+                scenarioLabel={currentScenarioName}
+                currentTick={currentTick}
+                setCurrentTick={setCurrentTick}
+                isPlaying={isPlaying}
+                onTogglePlay={() => setIsPlaying((p) => !p)}
+                playbackSpeed={playbackSpeed}
+                onChangePlaybackSpeed={setPlaybackSpeed}
+                selectedNodeId={selectedNodeId}
+                onSelectNode={setSelectedNodeId}
+                faults={faults}
+                onTriggerFault={(nid, sev, dur) =>
+                  handleTriggerFault(nid, sev, undefined, dur ?? 0, currentTick)
+                }
+                onRestoreNode={handleInitiateNodeRecovery}
+                onResetScenario={handleReset}
+                onSaveRun={() => void handleSaveRun()}
+                savingRun={savingRun}
+                history={history}
+                repairingNodeIds={twinRepairingNodeIds}
+                activeGeneratorNodeIds={activeGeneratorNodeIds}
+                portableGenerators={activeGenerators}
+                generatorLimit={constraints.portableGenerators}
+                onToggleGenerator={handleToggleGenerator}
+                criticalityScores={criticalityScores}
+                onOpenFailureIntel={() => navigateTo('scenarios')}
+                onOpenRecoveryOpt={() => navigateTo('recovery')}
+                onOpenResults={() => navigateTo('results')}
+                requestConfirm={setConfirmModal}
+              />
+            )}
 
-          {activeTab === 'failure' && (
-            <FailureIntelModule
-              nodes={baseNodes}
-              unmitigatedSim={unmitigatedSim}
-              mitigatedSim={optimization.strategies.CASCADE.simulation}
-              vulnerability={vulnerability}
-              faults={faults}
-              onInjectVulnerability={handleInjectVulnerability}
-              onInspectNodeInTwin={handleInspectRecommendedFault}
-              onProceedToFaultInjection={() => navigateTo('twin', 5)}
-              onJumpToTick={(tick) => {
-                setCurrentTick(tick);
-                navigateTo('twin', 6);
-              }}
-              horizonTicks={horizonTicks}
-              onChangeHorizon={setHorizonTicks}
-            />
-          )}
+            {activeTab === 'field' && (
+              <FieldIntelModule
+                nodes={baseNodes}
+                edges={baseEdges}
+                faults={faults}
+                onInjectConfirmedFault={(nid, label) => {
+                  handleTriggerFault(nid, 0.9, label);
+                  setCurrentTick(4);
+                  navigateTo('twin');
+                }}
+                onOpenDigitalTwin={() => navigateTo('twin')}
+              />
+            )}
 
-          {activeTab === 'lab' && (
-            <ResilienceLabModule
-              nodes={baseNodes}
-              edges={baseEdges}
-              faults={faults}
-              constraints={constraints}
-              horizonTicks={horizonTicks}
-              onOpenRecoveryOpt={() => navigateTo('recovery', 7)}
-            />
-          )}
+            {activeTab === 'recovery' && (
+              <RecoveryOptModule
+                nodes={baseNodes}
+                edges={baseEdges}
+                scenarioLabel={currentScenarioName}
+                faults={faults}
+                constraints={constraints}
+                onChangeConstraints={handleChangeConstraints}
+                unmitigatedSim={unmitigatedSim}
+                liveSim={twinSim}
+                manualRepairs={manualRepairs}
+                horizonTicks={horizonTicks}
+                optimization={optimization}
+                counterfactuals={counterfactuals}
+                activeStrategy={activeStrategy}
+                onSelectStrategy={setActiveStrategy}
+                onAddChallengeFault={(nid, sev) =>
+                  handleTriggerFault(nid, sev, 'Mid-Recovery Challenge Fault')
+                }
+                onRemoveFault={handleRestoreNode}
+                onExecuteRecoveryPlan={handleApplyOptimizedSchedule}
+                onSaveRun={() => void handleSaveRun()}
+                savingRun={savingRun}
+                onOpenResults={() => navigateTo('results')}
+                onOpenHistory={() => navigateTo('history')}
+                onOpenDigitalTwin={() => navigateTo('twin')}
+                appliedRepairsCount={manualRepairs.length}
+                requestConfirm={setConfirmModal}
+              />
+            )}
 
-          {activeTab === 'field' && (
-            <FieldIntelModule
-              nodes={baseNodes}
-              onInjectConfirmedFault={(nid, label) => {
-                handleTriggerFault(nid, 0.9, label);
-                setCurrentTick(4);
-                navigateTo('twin', 6);
-              }}
-              onOpenDigitalTwin={() => navigateTo('twin', 3)}
-            />
-          )}
+            {activeTab === 'results' && (
+              <SimulationResultsModule
+                nodes={baseNodes}
+                edges={baseEdges}
+                scenarioLabel={currentScenarioName}
+                faults={faults}
+                constraints={constraints}
+                unmitigatedSim={unmitigatedSim}
+                liveSim={twinSim}
+                manualRepairs={manualRepairs}
+                portableGenerators={activeGenerators}
+                optimization={optimization}
+                activeStrategy={activeStrategy}
+                onSaveRun={() => void handleSaveRun()}
+                savingRun={savingRun}
+                onOpenHistory={() => navigateTo('history')}
+                onOpenRecoveryOpt={() => navigateTo('recovery')}
+                onOpenDigitalTwin={(nodeId) => {
+                  if (nodeId) setSelectedNodeId(nodeId);
+                  navigateTo('twin');
+                }}
+                onOpenScenarios={() => navigateTo('scenarios')}
+              />
+            )}
 
-          {activeTab === 'recovery' && (
-            <RecoveryOptModule
-              nodes={baseNodes}
-              faults={faults}
-              constraints={constraints}
-              onChangeConstraints={handleChangeConstraints}
-              optimization={optimization}
-              counterfactuals={counterfactuals}
-              activeStrategy={activeStrategy}
-              onSelectStrategy={setActiveStrategy}
-              onAddChallengeFault={(nid, sev) =>
-                handleTriggerFault(nid, sev, 'Mid-Recovery Challenge Fault')
-              }
-              onRemoveFault={handleRestoreNode}
-              onExecuteRecoveryPlan={handleApplyOptimizedSchedule}
-              onOpenResults={() => navigateTo('results', 8)}
-              appliedRepairsCount={manualRepairs.length}
-              requestConfirm={setConfirmModal}
-            />
-          )}
+            {activeTab === 'history' && (
+              <SimulationHistoryModule
+                history={history}
+                liveSimulation={twinSim}
+                optimization={optimization}
+                activeStrategy={activeStrategy}
+                onReopenSimulation={handleReopenSimulation}
+                onSaveCurrentRun={() => void handleSaveRun()}
+                savingRun={savingRun}
+                onStartNewSimulation={() => navigateTo('scenarios')}
+              />
+            )}
 
-          {activeTab === 'results' && (
-            <SimulationResultsModule
-              nodes={baseNodes}
-              scenarioLabel={currentScenarioName}
-              faults={faults}
-              constraints={constraints}
-              unmitigatedSim={unmitigatedSim}
-              liveSim={twinSim}
-              manualRepairs={manualRepairs}
-              optimization={optimization}
-              activeStrategy={activeStrategy}
-              onSaveRun={() => void handleSaveRun()}
-              savingRun={savingRun}
-              onOpenHistory={() => navigateTo('history')}
-              onOpenRecoveryOpt={() => navigateTo('recovery', 7)}
-              onOpenDigitalTwin={() => navigateTo('twin', 6)}
-            />
-          )}
-
-          {activeTab === 'history' && (
-            <SimulationHistoryModule
-              history={history}
-              liveSimulation={twinSim}
-              optimization={optimization}
-              activeStrategy={activeStrategy}
-              onReopenSimulation={handleReopenSimulation}
-              onSaveCurrentRun={() => void handleSaveRun()}
-              savingRun={savingRun}
-              onStartNewSimulation={() => navigateTo('scenarios', 2)}
-            />
-          )}
-
-          {activeTab === 'methodology' && (
-            <MethodologyEvalModule
-              nodeCount={baseNodes.length}
-              edgeCount={baseEdges.length}
-              onReturnToOverview={() => navigateTo('overview', 1)}
-            />
-          )}
+            {activeTab === 'methodology' && (
+              <MethodologyEvalModule
+                nodeCount={baseNodes.length}
+                edgeCount={baseEdges.length}
+                onReturnToOverview={() => navigateTo('overview')}
+              />
+            )}
+          </div>
         </main>
       </div>
 

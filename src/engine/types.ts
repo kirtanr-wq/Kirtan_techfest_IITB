@@ -396,7 +396,32 @@ export interface ResilienceExperimentOutcome {
   improvementOverBaselinePct: number;
 }
 
-export type SupportedLanguage = 'en' | 'hi' | 'gu';
+export type SupportedLanguage =
+  | 'en'
+  | 'as'
+  | 'bn'
+  | 'brx'
+  | 'doi'
+  | 'gu'
+  | 'hi'
+  | 'kn'
+  | 'ks'
+  | 'kok'
+  | 'mai'
+  | 'ml'
+  | 'mni'
+  | 'mr'
+  | 'ne'
+  | 'or'
+  | 'pa'
+  | 'sa'
+  | 'sat'
+  | 'sd'
+  | 'ta'
+  | 'te'
+  | 'ur';
+
+export type DetectedLanguageCode = SupportedLanguage | 'unknown';
 
 export interface FieldCandidateMatch {
   nodeId: string;
@@ -410,7 +435,12 @@ export interface FieldCandidateMatch {
 export interface FieldIncidentRecord {
   id: string;
   reportText: string;
-  language: SupportedLanguage;
+  language: DetectedLanguageCode;
+  detectedLanguageName?: string;
+  detectedScript?: string;
+  languageConfidence?: 'high' | 'medium' | 'low';
+  isMixedLanguage?: boolean;
+  languageSupported?: boolean;
   timestamp: string;
   provider: 'param2_live' | 'offline_lexical_baseline';
   param2Available: boolean;
@@ -432,18 +462,17 @@ export interface EvaluationBenchmarkSample {
   categoryHint: InfraCategory;
 }
 
+export interface LanguageEvalMetrics {
+  count: number;
+  precisionAt1: number;
+  recallAt3: number;
+  mrr: number;
+  incorrectMatchRate: number;
+}
+
 export interface RetrievalEvaluationSummary {
   totalSamples: number;
-  byLanguage: Record<
-    SupportedLanguage,
-    {
-      count: number;
-      precisionAt1: number;
-      recallAt3: number;
-      mrr: number;
-      incorrectMatchRate: number;
-    }
-  >;
+  byLanguage: Partial<Record<SupportedLanguage, LanguageEvalMetrics>>;
   overall: {
     precisionAt1: number;
     recallAt3: number;

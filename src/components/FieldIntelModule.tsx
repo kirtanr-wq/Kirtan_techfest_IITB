@@ -1,59 +1,72 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
+  ArrowUpRight,
   CheckCircle2,
-  Languages,
+  Globe2,
+  Loader2,
+  RefreshCw,
   Send,
   XCircle,
 } from 'lucide-react';
 import type { Param2Status } from '../../server/param2Adapter.ts';
+import {
+  computePreFailureImpactPreview,
+  traceNodeDependencies,
+} from '../engine/graphLayout.ts';
+import {
+  detectReportLanguage,
+  ENGLISH_TESTING_LANGUAGE,
+  INDIAN_SCHEDULED_LANGUAGES,
+  LANGUAGE_BY_CODE,
+} from '../engine/languages.ts';
 import type {
+  FaultInjection,
   FieldIncidentRecord,
+  InfraEdge,
   InfraNode,
   RetrievalEvaluationSummary,
   SupportedLanguage,
 } from '../engine/types.ts';
-import { ModuleContextBanner } from './WorkflowChrome.tsx';
+import {
+  demoHighlightClass,
+  PageDemoBar,
+  usePageDemo,
+  type PageDemoBeat,
+} from './PageDemo.tsx';
+import { DisclosureSection, PageHeader } from './WorkflowChrome.tsx';
 
 interface FieldIntelModuleProps {
   nodes: InfraNode[];
+  edges?: InfraEdge[];
+  faults?: FaultInjection[];
   onInjectConfirmedFault: (nodeId: string, label: string) => void;
   onOpenDigitalTwin?: () => void;
 }
 
-const SAMPLE_REPORTS: Record<SupportedLanguage, string[]> = {
-  en: [
-    'The water pumping station near the central hospital has stopped receiving electricity.',
-    'North grid 220kV substation main transformer tripped and transmission failed.',
-    'Riverfront arterial bridge approach is flooded and closed to ambulances.',
-  ],
-  hi: [
-    'केंद्रीय अस्पताल के पास पानी के पंपिंग स्टेशन को बिजली नहीं मिल रही है।',
-    'उत्तरी ग्रिड सबस्टेशन के मुख्य ट्रांसफार्मर में खराबी से बिजली आपूर्ति बंद है।',
-    'नदी के मुख्य पुल पर दरार आने से एम्बुलेंस का रास्ता बंद है।',
-  ],
-  gu: [
-    'મધ્ય હોસ્પિટલ પાસેના પાણીના પમ્પિંગ સ્ટેશનને વીજળી મળી રહી નથી.',
-    'ઉત્તર ગ્રીડ સબસ્ટેશનના મુખ્ય ટ્રાન્સફોર્મરમાં ખામી સર્જાતા વીજ પુરવઠો બંધ થયો છે.',
-    'નદીનો મુખ્ય પુલ ક્ષતિગ્રસ્ત થવાથી એમ્બ્યુલન્સ વ્યવહાર બંધ છે.',
-  ],
-};
+const DEFAULT_DEMO_REPORT = LANGUAGE_BY_CODE.gu.sampleReport;
 
 export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
   nodes,
+  edges = [],
+  faults = [],
   onInjectConfirmedFault,
   onOpenDigitalTwin,
 }) => {
-  const [language, setLanguage] = useState<SupportedLanguage>('gu');
-  const [reportText, setReportText] = useState<string>(SAMPLE_REPORTS.gu[0]);
+  const [reportText, setReportText] = useState<string>(DEFAULT_DEMO_REPORT);
   const [param2Status, setParam2Status] = useState<Param2Status | null>(null);
   const [incidents, setIncidents] = useState<FieldIncidentRecord[]>([]);
-  const [activeRecord, setActiveRecord] = useState<FieldIncidentRecord | null>(null);
-  const [selectedConfirmNodeId, setSelectedConfirmNodeId] = useState<string>('');
-  const [evalSummary, setEvalSummary] = useState<RetrievalEvaluationSummary | null>(null);
+  const [activeRecord, setActiveRecord] = useState<FieldIncidentRecord | null>(
+    null
+  );
+  const [selectedConfirmNodeId, setSelectedConfirmNodeId] =
+    useState<string>('');
+  const [evalSummary, setEvalSummary] =
+    useState<RetrievalEvaluationSummary | null>(null);
   const [evalNotice, setEvalNotice] = useState<string | null>(null);
 
+  const [selectedSampleLang, setSelectedSampleLang] =
+    useState<SupportedLanguage | ''>('gu');
   const [analyzing, setAnalyzing] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -77,19 +90,25 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
           fetch('/api/param2/status', { cache: 'no-store' }),
           fetch('/api/field/incidents', { cache: 'no-store' }),
         ]);
+        let liveReady = false;
         if (stRes.ok) {
-          setParam2Status((await stRes.json()) as Param2Status);
+          const stData = (await stRes.json()) as Param2Status;
+          setParam2Status(stData);
+          liveReady = Boolean(stData.liveVerified && stData.status === 'ready');
         }
         if (incRes.ok) {
-          const data = (await incRes.json()) as { incidents: FieldIncidentRecord[] };
+          const data = (await incRes.json()) as {
+            incidents: FieldIncidentRecord[];
+          };
           setIncidents(data.incidents);
           if (data.incidents.length > 0) {
-            setActiveRecord(data.incidents[0]);
-            setSelectedConfirmNodeId(
-              data.incidents[0].confirmedNodeId ??
-                data.incidents[0].candidates[0]?.nodeId ??
-                'W-02'
-            );
+            const latest = data.incidents[0];
+            if (!liveReady || latest.provider === 'param2_live') {
+              setActiveRecord(latest);
+              setSelectedConfirmNodeId(
+                latest.confirmedNodeId ?? latest.candidates[0]?.nodeId ?? 'W-02'
+              );
+            }
           }
         }
       } catch {
@@ -98,15 +117,85 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
     })();
   }, []);
 
+  const activeTopCandidate = activeRecord?.candidates[0];
+
+  const demoBeats: PageDemoBeat[] = useMemo(
+    () => [
+      {
+        id: 'field-compose',
+        title: 'Any-Language Field Report Intake',
+        description:
+          'Field Intelligence lets operators submit incident reports in any of BharatGen Param 2’s 22 Indian languages or English—language and native script are detected automatically with no manual selector.',
+        readout: '22 Indian languages + English · Auto-detect',
+        highlightTarget: 'composer',
+        placement: 'right',
+      },
+      {
+        id: 'field-samples',
+        title: 'Choose a Sample or Type Native Script',
+        description:
+          'Use the 23-language sample picker or paste your own regional field report, then submit to generate a live 2048-dimensional BharatGen Param 2 embedding on the server.',
+        readout: param2Status?.liveVerified
+          ? `Live BharatGen Param 2 Embeddings · ${param2Status.dimensions}d`
+          : 'Server-side Param 2 retrieval ready',
+        highlightTarget: 'composer',
+        placement: 'right',
+      },
+      {
+        id: 'field-match',
+        title: 'Top 3 Candidates & Cascade Impact Preview',
+        description:
+          'Once analyzed, this panel ranks the top three matching infrastructure assets with cosine similarity scores and projects downstream cascading impact across Navapur.',
+        readout: activeTopCandidate
+          ? `Top match: ${activeTopCandidate.nodeCode} (${(
+              activeTopCandidate.similarityScore * 100
+            ).toFixed(1)}%)`
+          : 'Submit a report to see Top 3 ranked matches',
+        highlightTarget: 'results',
+        placement: 'left',
+      },
+      {
+        id: 'field-confirm',
+        title: 'Human-in-the-Loop Fault Confirmation',
+        description:
+          'AI retrieval never auto-triggers failures blindly. Select the verified infrastructure node and click Confirm & Inject Fault to feed it directly into the live Digital Twin.',
+        readout: 'Mandatory human approval gate',
+        highlightTarget: activeRecord ? 'confirm' : 'results',
+        placement: 'top',
+      },
+      {
+        id: 'field-purpose',
+        title: 'Bridging Citizen Reports to Deterministic Simulation',
+        description:
+          'By converting multilingual ground reports into verified graph faults, Field Intelligence connects real-world field observations directly to CASCADE’s cascade simulation and recovery planner.',
+        readout: 'BharatGen Param 2 retrieval + deterministic physics',
+        highlightTarget: 'composer',
+        placement: 'bottom',
+      },
+    ],
+    [param2Status?.liveVerified, param2Status?.dimensions, activeTopCandidate, activeRecord]
+  );
+
+  const demo = usePageDemo({
+    pageId: 'field',
+    beats: demoBeats,
+  });
+
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (demo.isActive) demo.skipDemo();
+    const cleaned = reportText.trim();
+    if (cleaned.length < 3) {
+      setErrorMsg('Please enter at least 3 characters describing the incident.');
+      return;
+    }
     setErrorMsg(null);
     setAnalyzing(true);
     try {
       const res = await fetch('/api/field/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reportText, language }),
+        body: JSON.stringify({ reportText: cleaned }),
       });
       const json = (await res.json()) as {
         record?: FieldIncidentRecord;
@@ -136,7 +225,7 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
     status: 'CONFIRMED' | 'REJECTED',
     injectSim: boolean
   ) => {
-    if (!activeRecord) return;
+    if (!activeRecord || demo.isActive) return;
     setConfirming(true);
     setErrorMsg(null);
     try {
@@ -179,7 +268,11 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
     setEvaluating(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/field/evaluate', { method: 'POST' });
+      const res = await fetch('/api/field/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'all23' }),
+      });
       const json = (await res.json()) as {
         summary?: RetrievalEvaluationSummary;
         notice?: string;
@@ -198,253 +291,499 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
     }
   };
 
+  const isParam2Live = Boolean(
+    param2Status?.liveVerified && param2Status?.status === 'ready'
+  );
+
+  // Always display authentic live composer & active analysis record
+  const displayedReportText = reportText;
+  const displayedRecord = activeRecord;
+  const displayedConfirmNodeId = selectedConfirmNodeId;
+
+  const isDisplayedLiveParam2 = displayedRecord?.provider === 'param2_live';
+
+  // Automatic real-time language detection on composer input (zero manual selection required)
+  const liveDetected = useMemo(
+    () => detectReportLanguage(displayedReportText),
+    [displayedReportText]
+  );
+
+  // Downstream dependency & cascade consequence preview for the selected matched asset
+  const impactPreview = useMemo(() => {
+    if (!displayedConfirmNodeId || edges.length === 0) return null;
+    const traced = traceNodeDependencies(displayedConfirmNodeId, edges);
+    const preview = computePreFailureImpactPreview(
+      nodes,
+      edges,
+      faults,
+      displayedConfirmNodeId,
+      0.9,
+      16,
+      0
+    );
+    if (!preview) return null;
+    const totalAffected =
+      preview.directlyAffectedNodes.length +
+      preview.indirectlyAffectedNodes.length;
+    const severityLabel: 'Severe' | 'Elevated' | 'Localized' =
+      preview.estimatedServiceDisruptionPct >= 12 || totalAffected >= 6
+        ? 'Severe'
+        : preview.estimatedServiceDisruptionPct >= 4 || totalAffected >= 3
+        ? 'Elevated'
+        : 'Localized';
+
+    return {
+      traced,
+      preview,
+      totalAffected,
+      severityLabel,
+    };
+  }, [displayedConfirmNodeId, nodes, edges, faults]);
+
+  const topThreeCandidates = displayedRecord
+    ? displayedRecord.candidates.slice(0, 3)
+    : [];
+
   return (
     <div className="space-y-6">
-      <ModuleContextBanner
-        stageLabel="ANALYSIS · FIELD INTELLIGENCE"
-        title="Multilingual Field Intelligence (Param 2)"
-        whatItDoes="Maps incoming English, Hindi, and Gujarati field observations to exact Navapur infrastructure assets via semantic vector retrieval."
-        whyNeeded="Allows operators to convert messy multilingual field reports into confirmed simulation faults without guessing node IDs."
-        whatToDo="Submit or select a field report, inspect ranked candidates, and explicitly confirm before injecting into the Digital Twin."
-        nextStepLabel={onOpenDigitalTwin ? 'Open City Digital Twin' : undefined}
-        onNextStep={onOpenDigitalTwin}
-      />
-
-      {/* Param 2 Integration Status Notice */}
-      <div className="rounded-lg border border-slate-800 bg-[#111827] px-4 py-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-medium text-slate-200">
-            BharatGen Param 2 Embedding Integration:{' '}
-            <span
-              className={`font-mono ${
-                !param2Status
-                  ? 'text-slate-400'
-                  : param2Status.liveVerified && param2Status.status === 'ready'
-                  ? 'text-emerald-400'
-                  : param2Status.status === 'degraded'
-                  ? 'text-rose-400'
-                  : 'text-amber-400'
+      <PageHeader
+        title="Field Intelligence"
+        description="Submit infrastructure field reports in any of 22 Indian languages or English—automatically detected and matched via BharatGen Param 2 embeddings."
+        onReplayDemo={demo.replayDemo}
+        demoActive={demo.isActive}
+        actions={
+          <>
+            <div
+              className={`inline-flex items-center gap-2 rounded border px-2.5 py-1.5 text-[11px] font-mono ${
+                isParam2Live
+                  ? 'border-[#C6DBC9] bg-[#EEF4EF] text-[#2F533B]'
+                  : 'border-[#E0C3B4] bg-[#F8EFEA] text-[#9D5B40]'
               }`}
             >
-              {!param2Status
-                ? 'CHECKING LIVE STATUS...'
-                : param2Status.liveVerified && param2Status.status === 'ready'
-                ? `Param 2 Connected (${param2Status.endpointHost} · ${param2Status.modelId ?? 'param2-embedding'})`
-                : param2Status.status === 'degraded'
-                ? 'Connection Error (Offline Lexical Baseline Active)'
-                : 'Configuration Required (Offline Lexical Baseline Active)'}
-            </span>
-          </div>
-          <div className="flex items-center gap-3 font-mono text-slate-400">
-            <button
-              type="button"
-              onClick={() => void refreshParam2Status()}
-              className="text-cyan-400 hover:text-cyan-300 underline-offset-2 hover:underline"
-            >
-              Refresh Status
-            </button>
-            <span>Backend-only · Zero LLM / Zero Gemini calls</span>
-          </div>
-        </div>
-        {param2Status?.notice && (
-          <p className="mt-1 text-slate-400">{param2Status.notice}</p>
-        )}
-      </div>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  !param2Status
+                    ? 'bg-[#929489]'
+                    : isParam2Live
+                    ? 'bg-[#3F6E4F]'
+                    : param2Status.status === 'degraded'
+                    ? 'bg-[#A83E3B]'
+                    : 'bg-[#B66D50]'
+                }`}
+              />
+              <span>
+                {!param2Status
+                  ? 'Checking Param 2...'
+                  : isParam2Live
+                  ? `Live BharatGen Param 2 Embeddings · ${param2Status.modelId ?? 'param2-embedding'}`
+                  : param2Status.status === 'degraded'
+                  ? 'Param 2 Unreachable · Offline Lexical Fallback'
+                  : 'Offline Lexical Fallback (Not Live AI)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshParam2Status()}
+                title="Refresh Param 2 connection status"
+                className="opacity-75 hover:opacity-100 transition-opacity"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            </div>
+            {onOpenDigitalTwin && (
+              <button
+                type="button"
+                onClick={onOpenDigitalTwin}
+                className="inline-flex items-center gap-1 rounded border border-[#DCD9CE] bg-[#FFFEFA] px-3 py-1.5 text-xs font-medium text-[#292D25] hover:border-[#BDB9AA] transition-colors whitespace-nowrap"
+              >
+                Open Digital Twin
+                <ArrowUpRight className="h-3.5 w-3.5 text-[#777B59]" />
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <PageDemoBar
+        pageTitle="Field Intelligence"
+        purpose="Automatic 23-language field report intake powered exclusively by live BharatGen Param 2 embeddings with cascade impact preview."
+        demo={demo}
+        beats={demoBeats}
+      />
 
       {errorMsg && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-md border border-[#E4BEBC] bg-[#F9ECEB] px-4 py-2.5 text-xs text-[#A83E3B]">
           {errorMsg}
         </div>
       )}
 
-      {/* Composer & Retrieval Results */}
+      {/* Primary Workspace: Any-Language Composer + Top 3 Matches & Cascade Preview */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Field Report Submission */}
+        {/* Left: Automatic-Language Report Composer */}
         <form
           onSubmit={handleAnalyze}
-          className="lg:col-span-5 rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-4"
+          data-demo-target="composer"
+          className={`lg:col-span-5 rounded-md border border-[#DCD9CE] bg-[#FFFEFA] p-5 space-y-4 ${demoHighlightClass(
+            demo.isHighlighted('composer')
+          )}`}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-100">
-              <Languages className="h-4 w-4 text-cyan-400" />
-              Multilingual Field Report
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-[#292D25]">
+              Submit Field Report
             </h2>
-            <div className="flex items-center gap-1 rounded bg-[#0B111B] p-1">
-              {(
-                [
-                  { id: 'en', label: 'English' },
-                  { id: 'hi', label: 'हिन्दी' },
-                  { id: 'gu', label: 'ગુજરાતી' },
-                ] as const
-              ).map((lang) => (
-                <button
-                  key={lang.id}
-                  type="button"
-                  onClick={() => {
-                    setLanguage(lang.id);
-                    setReportText(SAMPLE_REPORTS[lang.id][0]);
-                  }}
-                  className={`rounded px-2.5 py-1 text-xs font-medium ${
-                    language === lang.id
-                      ? 'bg-slate-800 text-cyan-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {lang.label}
-                </button>
-              ))}
-            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-mono ${
+                displayedReportText.trim().length < 3
+                  ? 'border-[#DCD9CE] bg-[#F5F3EB] text-[#77796E]'
+                  : liveDetected.supported
+                  ? 'border-[#C6DBC9] bg-[#EEF4EF] text-[#2F533B]'
+                  : 'border-[#E0C3B4] bg-[#F8EFEA] text-[#9D5B40]'
+              }`}
+            >
+              <Globe2 className="h-3 w-3 shrink-0" />
+              {displayedReportText.trim().length < 3
+                ? 'Auto-detect (22 Indian + EN)'
+                : liveDetected.supported
+                ? `${liveDetected.name} (${liveDetected.nativeName})${
+                    liveDetected.isMixedLanguage ? ' · Mixed' : ''
+                  }`
+                : `${liveDetected.name}`}
+            </span>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Field Observation ({language.toUpperCase()})
+            <label className="block text-[11px] font-medium text-[#77796E] mb-1.5">
+              Native-Script or Mixed-Language Observation (no language selection required)
             </label>
             <textarea
               rows={4}
-              value={reportText}
-              onChange={(e) => setReportText(e.target.value)}
-              placeholder="Enter infrastructure incident report in English, Hindi, or Gujarati..."
-              className="w-full rounded-md border border-slate-700 bg-[#0B111B] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+              value={displayedReportText}
+              onChange={(e) => {
+                if (demo.isActive) demo.skipDemo();
+                setSelectedSampleLang('');
+                setReportText(e.target.value);
+              }}
+              placeholder="Type or paste a field report in any of the 22 Indian languages or English..."
+              className="w-full rounded border border-[#DCD9CE] bg-[#F8F6EF] p-3 text-sm text-[#292D25] placeholder:text-[#929489] focus:border-[#777B59] focus:bg-[#FFFEFA] focus:outline-none"
             />
           </div>
 
+          {/* Multilingual Demo & Language Selector: 22 Scheduled Indian Languages + English (23rd) */}
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-slate-400">
-              Sample Field Reports ({language.toUpperCase()}):
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="sample-language-picker"
+                className="block text-[11px] font-medium text-[#77796E]"
+              >
+                Multilingual Demo Selector — 22 Indian Languages + English
+              </label>
+              <span className="font-mono text-[10px] text-[#77796E] tabular-nums">
+                {INDIAN_SCHEDULED_LANGUAGES.length} Indian + 1 EN
+              </span>
             </div>
-            <div className="space-y-1">
-              {SAMPLE_REPORTS[language].map((sample, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setReportText(sample)}
-                  className="block w-full truncate rounded border border-slate-800 bg-[#080D15] px-2.5 py-1.5 text-left text-xs text-slate-300 hover:border-slate-700 hover:text-slate-100"
-                >
-                  {sample}
-                </button>
-              ))}
+            <select
+              id="sample-language-picker"
+              value={selectedSampleLang}
+              onChange={(e) => {
+                const code = e.target.value as SupportedLanguage | '';
+                setSelectedSampleLang(code);
+                if (!code) return;
+                const entry = LANGUAGE_BY_CODE[code];
+                if (!entry) return;
+                if (demo.isActive) demo.skipDemo();
+                setReportText(entry.sampleReport);
+              }}
+              className="w-full rounded border border-[#DCD9CE] bg-[#F8F6EF] px-2.5 py-2 text-xs text-[#292D25] focus:border-[#777B59] focus:outline-none"
+            >
+              <option value="">
+                Custom / Typed Field Report (auto-detected)
+              </option>
+              <optgroup
+                label={`22 Scheduled Indian Languages (${INDIAN_SCHEDULED_LANGUAGES.length})`}
+              >
+                {INDIAN_SCHEDULED_LANGUAGES.map((lang, idx) => (
+                  <option key={lang.code} value={lang.code}>
+                    {idx + 1}. {lang.name} ({lang.nativeName}) — {lang.script}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Additional Testing Language (23rd)">
+                <option value={ENGLISH_TESTING_LANGUAGE.code}>
+                  {ENGLISH_TESTING_LANGUAGE.name} (
+                  {ENGLISH_TESTING_LANGUAGE.nativeName}) —{' '}
+                  {ENGLISH_TESTING_LANGUAGE.script}
+                </option>
+              </optgroup>
+            </select>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[#77796E]">
+              <span>
+                Includes all 22 Scheduled Indian Languages (Assamese–Urdu); English
+                is listed separately for cross-language testing.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (demo.isActive) demo.skipDemo();
+                  setSelectedSampleLang(ENGLISH_TESTING_LANGUAGE.code);
+                  setReportText(ENGLISH_TESTING_LANGUAGE.sampleReport);
+                }}
+                className="font-medium text-[#777B59] hover:text-[#292D25] underline underline-offset-2 whitespace-nowrap"
+              >
+                Load English (23rd)
+              </button>
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={analyzing || reportText.trim().length < 3}
-            className="flex w-full items-center justify-center gap-2 rounded-md bg-cyan-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+            disabled={analyzing || displayedReportText.trim().length < 3}
+            className="flex w-full items-center justify-center gap-2 rounded bg-[#777B59] px-4 py-2.5 text-xs font-medium text-[#FFFEFA] hover:bg-[#63674A] disabled:opacity-50 transition-colors"
           >
-            <Send className="h-3.5 w-3.5" />
+            {analyzing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
             {analyzing
-              ? 'Generating Vector & Matching...'
-              : param2Status?.liveVerified
-              ? 'Embed with Param 2 & Match Nodes'
-              : param2Status?.status === 'degraded'
-              ? 'Analyze Report (Connection Error — Offline Fallback)'
-              : 'Analyze via Offline Baseline (Configuration Required)'}
+              ? 'Running BharatGen Param 2 Retrieval...'
+              : isParam2Live
+              ? 'Embed with Param 2 AI & Match'
+              : 'Match via Offline Lexical Fallback'}
           </button>
         </form>
 
-        {/* Right: Matched Candidates & Human Confirmation */}
-        <div className="lg:col-span-7 rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Right: Matched Infrastructure Candidates & Cascade Preview */}
+        <section
+          data-demo-target="results"
+          className={`lg:col-span-7 rounded-md border border-[#DCD9CE] bg-[#FFFEFA] p-5 space-y-4 ${demoHighlightClass(
+            demo.isHighlighted('results')
+          )}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECEAE0] pb-3">
             <div>
-              <h3 className="text-base font-semibold text-slate-100">
-                Retrieved Infrastructure Candidates &amp; Confirmation
-              </h3>
-              <p className="text-xs text-slate-400">
-                Semantic vector similarity ranking — human confirmation required before fault injection
+              <h2 className="text-sm font-medium text-[#292D25]">
+                Top 3 Matched Infrastructure Candidates
+              </h2>
+              <p className="text-xs text-[#77796E]">
+                {displayedRecord
+                  ? `Detected: ${displayedRecord.detectedLanguageName ?? displayedRecord.language.toUpperCase()}${
+                      displayedRecord.detectedScript
+                        ? ` (${displayedRecord.detectedScript})`
+                        : ''
+                    }${displayedRecord.isMixedLanguage ? ' · Mixed-language' : ''}`
+                  : 'Ranked by semantic similarity with downstream cascade assessment'}
               </p>
             </div>
-            {activeRecord && (
-              <span className="font-mono text-xs text-slate-400">
-                {activeRecord.provider === 'param2_live'
-                  ? 'Provider: Param 2 Live'
-                  : 'Provider: Offline Lexical Baseline'}{' '}
-                · {activeRecord.embeddingDimensions}d
+            {displayedRecord && (
+              <span
+                className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                  isDisplayedLiveParam2
+                    ? 'border-[#C6DBC9] bg-[#EEF4EF] text-[#2F533B]'
+                    : 'border-[#E0C3B4] bg-[#F8EFEA] text-[#9D5B40]'
+                }`}
+              >
+                {isDisplayedLiveParam2
+                  ? `Live BharatGen Param 2 Embeddings · ${displayedRecord.embeddingDimensions}d`
+                  : `Offline Lexical Fallback (Not Live AI) · ${displayedRecord.embeddingDimensions}d`}
               </span>
             )}
           </div>
 
-          {!activeRecord ? (
-            <div className="py-12 text-center text-xs text-slate-400">
-              Submit a report in English, Hindi, or Gujarati on the left to retrieve matching infrastructure assets.
+          {!displayedRecord ? (
+            <div className="py-12 text-center text-xs text-[#77796E]">
+              Submit a report in any of the 22 Indian languages or English to retrieve ranked infrastructure assets.
             </div>
           ) : (
             <div className="space-y-4">
-              {activeRecord.param2Notice && (
-                <div
-                  className={`rounded border px-3 py-2 text-xs ${
-                    activeRecord.provider === 'offline_lexical_baseline' &&
-                    param2Status?.liveVerified
-                      ? 'border-slate-700 bg-[#0B111B] text-slate-300'
-                      : 'border-amber-500/30 bg-amber-950/20 text-amber-200'
-                  }`}
-                >
-                  {activeRecord.provider === 'offline_lexical_baseline' &&
-                  param2Status?.liveVerified
-                    ? `Historical record analyzed via Offline Lexical Baseline (${new Date(
-                        activeRecord.timestamp
-                      ).toLocaleString()}). Live Param 2 is now connected — submit a report to embed with Param 2.`
-                    : activeRecord.param2Notice}
-                </div>
-              )}
-
-              {activeRecord.uncertainMatch && (
-                <div className="flex items-center gap-2 rounded border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              {/* Honest Provenance Banner */}
+              {isDisplayedLiveParam2 ? (
+                <div className="flex items-start gap-2 rounded border border-[#C6DBC9] bg-[#EEF4EF] px-3 py-2 text-xs text-[#2F533B]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>
-                    Low confidence margin between top candidates. Verify asset code manually before confirming simulation fault.
+                    <strong>Live BharatGen Param 2 Embeddings:</strong> Matched
+                    via real {displayedRecord.embeddingDimensions}d neural vector
+                    cosine similarity from the configured BharatGen Param 2 API.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded border border-[#E0C3B4] bg-[#F8EFEA] px-3 py-2 text-xs text-[#9D5B40]">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Offline Lexical Fallback:</strong> This result used
+                    local multilingual concept hashing because live BharatGen
+                    Param 2 API access was unavailable when this record ran. It
+                    is not a live neural embedding result.
+                    {displayedRecord.param2Notice
+                      ? ` (${displayedRecord.param2Notice})`
+                      : ''}
                   </span>
                 </div>
               )}
 
-              <div className="space-y-2">
-                {activeRecord.candidates.map((cand, idx) => {
-                  const isChosen = selectedConfirmNodeId === cand.nodeId;
+              {displayedRecord.languageSupported === false && (
+                <div className="flex items-center gap-2 rounded border border-[#E0C3B4] bg-[#F8EFEA] px-3 py-2 text-xs text-[#9D5B40]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    Detected script is outside the 22 Indian languages + English
+                    supported by Param 2. Verify the matched asset before injecting.
+                  </span>
+                </div>
+              )}
+
+              {displayedRecord.uncertainMatch &&
+                displayedRecord.languageSupported !== false && (
+                  <div className="flex items-center gap-2 rounded border border-[#E0C3B4] bg-[#F8EFEA] px-3 py-2 text-xs text-[#9D5B40]">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Close confidence margin between top candidates. Verify
+                      asset code before confirming.
+                    </span>
+                  </div>
+                )}
+
+              {/* Top 3 Candidates */}
+              <div className="divide-y divide-[#ECEAE0] rounded border border-[#DCD9CE] overflow-hidden">
+                {topThreeCandidates.map((cand, idx) => {
+                  const isChosen = displayedConfirmNodeId === cand.nodeId;
+                  const whyMatched =
+                    cand.matchedTerms.length > 0
+                      ? `Matched concepts: ${cand.matchedTerms.join(', ')}`
+                      : isDisplayedLiveParam2
+                      ? `Cross-lingual semantic proximity in ${displayedRecord.embeddingDimensions}d Param 2 vector space (${cand.category} sector)`
+                      : `Sector & keyword overlap (${cand.category})`;
+
                   return (
                     <button
                       key={cand.nodeId}
                       type="button"
-                      onClick={() => setSelectedConfirmNodeId(cand.nodeId)}
-                      className={`flex w-full items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-left text-xs transition-colors ${
+                      onClick={() => {
+                        if (!demo.isActive) setSelectedConfirmNodeId(cand.nodeId);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition-colors border-l-2 ${
                         isChosen
-                          ? 'border-cyan-500 bg-cyan-950/25'
-                          : 'border-slate-800 bg-[#0B111B] hover:border-slate-700'
+                          ? 'border-l-[#777B59] bg-[#ECEEE4]'
+                          : 'border-l-transparent bg-[#FFFEFA] hover:bg-[#F8F6EF]'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-100">
-                          <span className="font-mono text-slate-400 mr-2">#{idx + 1}</span>
-                          <span className="font-mono text-cyan-400 mr-1.5">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-medium text-[#292D25]">
+                          <span className="font-mono text-[#929489] mr-2">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-mono font-semibold text-[#777B59] mr-1.5">
                             {cand.nodeCode}
                           </span>
                           {cand.nodeName}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400">
-                          {cand.category}
-                          {cand.matchedTerms.length > 0
-                            ? ` · concepts: ${cand.matchedTerms.join(', ')}`
-                            : ''}
+                        <div className="text-[11px] text-[#77796E]">
+                          <span className="font-medium text-[#5C5F54]">
+                            Why matched:{' '}
+                          </span>
+                          {whyMatched}
                         </div>
                       </div>
-                      <div className="shrink-0 text-right font-mono">
-                        <div className="text-sm font-semibold text-emerald-400 tabular-nums">
+                      <div className="shrink-0 text-right font-mono tabular-nums">
+                        <div className="text-sm font-semibold text-[#3F6E4F]">
                           {(cand.similarityScore * 100).toFixed(1)}%
                         </div>
-                        <div className="text-[10px] text-slate-500">cosine sim</div>
+                        <div className="text-[10px] text-[#929489]">
+                          {isDisplayedLiveParam2 ? 'cosine' : 'lexical'}
+                        </div>
                       </div>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Human Confirmation Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3 text-xs">
+              {/* Downstream Dependencies & Cascade Impact Preview (Real Simulation Engine) */}
+              {impactPreview && (
+                <div className="rounded border border-[#DCD9CE] bg-[#F8F6EF] p-3.5 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-[#292D25]">
+                      Projected Cascade Impact —{' '}
+                      <span className="font-mono text-[#777B59]">
+                        {impactPreview.preview.targetNodeCode}
+                      </span>{' '}
+                      ({impactPreview.preview.targetNodeName})
+                    </span>
+                    <span
+                      className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        impactPreview.severityLabel === 'Severe'
+                          ? 'border-[#E4BEBC] bg-[#F9ECEB] text-[#A83E3B]'
+                          : impactPreview.severityLabel === 'Elevated'
+                          ? 'border-[#E0C3B4] bg-[#F8EFEA] text-[#9D5B40]'
+                          : 'border-[#DCD9CE] bg-[#FFFEFA] text-[#5C5F54]'
+                      }`}
+                    >
+                      {impactPreview.severityLabel} Cascade · -
+                      {impactPreview.preview.estimatedServiceDisruptionPct.toFixed(1)}
+                      % city service
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 font-mono text-[11px] tabular-nums">
+                    <div>
+                      <span className="block text-[#77796E]">Direct Impact</span>
+                      <span className="font-medium text-[#292D25]">
+                        {impactPreview.preview.directlyAffectedNodes.length} asset
+                        {impactPreview.preview.directlyAffectedNodes.length === 1
+                          ? ''
+                          : 's'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[#77796E]">Indirect Ripple</span>
+                      <span className="font-medium text-[#292D25]">
+                        {impactPreview.preview.indirectlyAffectedNodes.length}{' '}
+                        asset
+                        {impactPreview.preview.indirectlyAffectedNodes.length === 1
+                          ? ''
+                          : 's'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[#77796E]">Avail Floor</span>
+                      <span className="font-medium text-[#B66D50]">
+                        {impactPreview.preview.baselineAvailabilityPct.toFixed(1)}% →{' '}
+                        {impactPreview.preview.previewMinAvailabilityPct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {impactPreview.totalAffected > 0 ? (
+                    <div className="text-[11px] text-[#5C5F54]">
+                      <span className="text-[#77796E]">Affected downstream: </span>
+                      <span className="font-mono text-[#292D25]">
+                        {[
+                          ...impactPreview.preview.directlyAffectedNodes,
+                          ...impactPreview.preview.indirectlyAffectedNodes,
+                        ]
+                          .slice(0, 6)
+                          .map((n) => `${n.code} (${n.name})`)
+                          .join(', ')}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#77796E]">
+                      Localized terminal service asset — no cascading downstream utility loss projected.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Confirmation Bar */}
+              <div
+                data-demo-target="confirm"
+                className={`flex flex-wrap items-center justify-between gap-3 border-t border-[#ECEAE0] pt-3 text-xs rounded ${demoHighlightClass(
+                  demo.isHighlighted('confirm')
+                )}`}
+              >
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400">Target Node:</span>
+                  <span className="text-[#77796E]">Target</span>
                   <select
-                    value={selectedConfirmNodeId}
+                    value={displayedConfirmNodeId}
+                    disabled={demo.isActive}
                     onChange={(e) => setSelectedConfirmNodeId(e.target.value)}
-                    className="rounded border border-slate-700 bg-[#0B111B] px-2.5 py-1.5 font-mono text-slate-200"
+                    className="rounded border border-[#DCD9CE] bg-[#F8F6EF] px-2.5 py-1.5 font-mono text-xs text-[#292D25] focus:border-[#777B59] focus:outline-none disabled:opacity-70"
                   >
                     {nodes.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -457,18 +796,18 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={confirming}
+                    disabled={confirming || demo.isActive}
                     onClick={() => void handleConfirm('CONFIRMED', true)}
-                    className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded bg-[#777B59] px-3 py-1.5 font-medium text-[#FFFEFA] hover:bg-[#63674A] disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Confirm &amp; Inject Fault
                   </button>
                   <button
                     type="button"
-                    disabled={confirming}
+                    disabled={confirming || demo.isActive}
                     onClick={() => void handleConfirm('REJECTED', false)}
-                    className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-slate-300 hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded border border-[#DCD9CE] bg-[#FFFEFA] px-3 py-1.5 font-medium text-[#77796E] hover:border-[#BDB9AA] hover:text-[#292D25] disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     Reject
@@ -476,127 +815,234 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
                 </div>
               </div>
 
-              <div className="font-mono text-[11px] text-slate-400">
-                Status: {activeRecord.confirmationStatus}
-                {activeRecord.confirmedNodeId ? ` (${activeRecord.confirmedNodeId})` : ''} · Vector preview: [{activeRecord.embeddingPreview.join(', ')}…]
+              {/* Technical embedding details collapsed by default */}
+              <details className="text-[11px] text-[#77796E]">
+                <summary className="cursor-pointer select-none font-mono hover:text-[#292D25]">
+                  {demo.isActive
+                    ? 'Demo preview (not persisted to incident log)'
+                    : `Record status: ${displayedRecord.confirmationStatus}${
+                        displayedRecord.confirmedNodeId
+                          ? ` (${displayedRecord.confirmedNodeId})`
+                          : ''
+                      }`}{' '}
+                  · Inspect vector metadata
+                </summary>
+                <div className="mt-2 rounded border border-[#DCD9CE] bg-[#F8F6EF] p-2.5 font-mono text-[11px] space-y-1">
+                  <div>
+                    Provider:{' '}
+                    {isDisplayedLiveParam2
+                      ? 'param2_live (Live BharatGen Param 2 Embeddings)'
+                      : 'offline_lexical_baseline (local fallback)'}
+                  </div>
+                  <div>
+                    Language: {displayedRecord.detectedLanguageName ?? displayedRecord.language} (
+                    {displayedRecord.language.toUpperCase()}
+                    {displayedRecord.detectedScript
+                      ? `, ${displayedRecord.detectedScript}`
+                      : ''}
+                    )
+                  </div>
+                  <div>
+                    Vector preview ({displayedRecord.embeddingDimensions}d): [
+                    {displayedRecord.embeddingPreview.join(', ')}…]
+                  </div>
+                  {displayedRecord.param2Notice && (
+                    <div className="text-[#77796E]">
+                      {displayedRecord.param2Notice}
+                    </div>
+                  )}
+                </div>
+              </details>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Secondary Collapsible Sections */}
+      <DisclosureSection
+        title="Stored Incident Log"
+        summary={`${incidents.length} record${incidents.length === 1 ? '' : 's'}`}
+      >
+        {incidents.length === 0 ? (
+          <div className="text-xs text-[#77796E]">
+            No field reports stored yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#DCD9CE] text-[11px] text-[#77796E]">
+                  <th className="py-2 pr-3 font-medium">ID</th>
+                  <th className="py-2 pr-3 font-medium">Lang</th>
+                  <th className="py-2 pr-3 font-medium">Report</th>
+                  <th className="py-2 pr-3 font-medium">Top Match</th>
+                  <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 text-right font-medium">Provider</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ECEAE0]">
+                {incidents.slice(0, 10).map((inc) => (
+                  <tr
+                    key={inc.id}
+                    onClick={() => {
+                      if (demo.isActive) demo.skipDemo();
+                      setActiveRecord(inc);
+                      setSelectedConfirmNodeId(
+                        inc.confirmedNodeId ?? inc.candidates[0]?.nodeId ?? ''
+                      );
+                    }}
+                    className="cursor-pointer hover:bg-[#F8F6EF]"
+                  >
+                    <td className="py-2 pr-3 font-mono text-[#777B59]">
+                      {inc.id}
+                    </td>
+                    <td className="py-2 pr-3 font-mono uppercase text-[#77796E]">
+                      {inc.language}
+                    </td>
+                    <td className="py-2 pr-3 max-w-xs truncate text-[#292D25]">
+                      {inc.reportText}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[#292D25] tabular-nums">
+                      {inc.candidates[0]?.nodeCode} (
+                      {((inc.candidates[0]?.similarityScore ?? 0) * 100).toFixed(
+                        0
+                      )}
+                      %)
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[#77796E]">
+                      {inc.confirmationStatus}
+                    </td>
+                    <td className="py-2 text-right font-mono">
+                      <span
+                        className={
+                          inc.provider === 'param2_live'
+                            ? 'text-[#3F6E4F]'
+                            : 'text-[#B66D50]'
+                        }
+                      >
+                        {inc.provider === 'param2_live'
+                          ? 'Param 2 Live'
+                          : 'Offline Fallback'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </DisclosureSection>
+
+      <DisclosureSection
+        title="Multilingual Retrieval Benchmark"
+        summary="All 22 Indian Languages + English · 23 Native-Script Reports"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-[#77796E]">
+              Evaluates live Precision@1, Recall@3, and Mean Reciprocal Rank
+              across all 22 Indian languages supported by Param 2 plus English.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleRunEvaluation()}
+              disabled={evaluating}
+              className="rounded border border-[#777B59] bg-[#ECEEE4] px-3 py-1.5 text-xs font-medium text-[#292D25] hover:bg-[#E2E5D6] disabled:opacity-50 whitespace-nowrap"
+            >
+              {evaluating ? 'Evaluating 23 Languages...' : 'Run 23-Language Benchmark'}
+            </button>
+          </div>
+
+          {evalNotice && (
+            <div className="text-xs text-[#B66D50]">{evalNotice}</div>
+          )}
+
+          {evalSummary && (
+            <div className="space-y-2.5">
+              <div
+                className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] font-medium ${
+                  evalSummary.provider === 'param2_live'
+                    ? 'border-[#C6DBC9] bg-[#EEF4EF] text-[#2F533B]'
+                    : 'border-[#E0C3B4] bg-[#F8EFEA] text-[#9D5B40]'
+                }`}
+              >
+                {evalSummary.provider === 'param2_live'
+                  ? 'Live BharatGen Param 2 Embeddings'
+                  : 'Offline Lexical Fallback (Not Live AI)'}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono tabular-nums">
+                  <thead>
+                    <tr className="border-b border-[#DCD9CE] font-sans text-[11px] text-[#77796E]">
+                      <th className="py-2 pr-3 font-medium">Language</th>
+                      <th className="py-2 pr-3 text-right font-medium">Expected</th>
+                      <th className="py-2 pr-3 text-right font-medium">Predicted</th>
+                      <th className="py-2 pr-3 text-right font-medium">Score</th>
+                      <th className="py-2 pr-3 text-right font-medium">Top-1</th>
+                      <th className="py-2 text-right font-medium">Top-3</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECEAE0]">
+                    {evalSummary.sampleResults.map((row) => {
+                      const langMeta = LANGUAGE_BY_CODE[row.language];
+                      return (
+                        <tr key={row.sampleId}>
+                          <td className="py-1.5 pr-3 font-sans text-[#292D25]">
+                            <span className="font-mono font-semibold text-[#777B59] mr-1.5">
+                              {row.language.toUpperCase()}
+                            </span>
+                            {langMeta?.name ?? row.language}{' '}
+                            <span className="text-[#77796E]">
+                              ({langMeta?.nativeName})
+                            </span>
+                          </td>
+                          <td className="py-1.5 pr-3 text-right text-[#77796E]">
+                            {row.expectedNodeId}
+                          </td>
+                          <td className="py-1.5 pr-3 text-right text-[#292D25]">
+                            {row.predictedTop1}
+                          </td>
+                          <td className="py-1.5 pr-3 text-right text-[#77796E]">
+                            {(row.top1Score * 100).toFixed(1)}%
+                          </td>
+                          <td
+                            className={`py-1.5 pr-3 text-right font-semibold ${
+                              row.correctAt1 ? 'text-[#3F6E4F]' : 'text-[#A83E3B]'
+                            }`}
+                          >
+                            {row.correctAt1 ? 'PASS' : 'MISS'}
+                          </td>
+                          <td
+                            className={`py-1.5 text-right font-semibold ${
+                              row.correctAt3 ? 'text-[#3F6E4F]' : 'text-[#A83E3B]'
+                            }`}
+                          >
+                            {row.correctAt3 ? 'PASS' : 'MISS'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-[#ECEEE4] font-semibold">
+                      <td className="py-2 pr-3 text-[#292D25]" colSpan={3}>
+                        OVERALL ({evalSummary.totalSamples} samples)
+                      </td>
+                      <td className="py-2 pr-3 text-right text-[#292D25]">
+                        MRR {evalSummary.overall.mrr.toFixed(3)}
+                      </td>
+                      <td className="py-2 pr-3 text-right text-[#3F6E4F]">
+                        P@1 {evalSummary.overall.precisionAt1.toFixed(1)}%
+                      </td>
+                      <td className="py-2 text-right text-[#3F6E4F]">
+                        R@3 {evalSummary.overall.recallAt3.toFixed(1)}%
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
         </div>
-      </div>
-
-      {/* Multilingual Evaluation Dataset Benchmark */}
-      <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold text-slate-100">
-              <BarChart3 className="h-4 w-4 text-cyan-400" />
-              Multilingual Retrieval Benchmark (EN / HI / GU — 18 Ground-Truth Reports)
-            </h3>
-            <p className="text-xs text-slate-400">
-              Measures real Precision@1, Recall@3, Mean Reciprocal Rank, and Incorrect Match Rate across English, Hindi, and Gujarati
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleRunEvaluation()}
-            disabled={evaluating}
-            className="rounded-md bg-slate-800 border border-slate-700 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
-          >
-            {evaluating ? 'Evaluating...' : 'Run Benchmark Evaluation'}
-          </button>
-        </div>
-
-        {evalNotice && (
-          <div className="text-xs text-amber-300">{evalNotice}</div>
-        )}
-
-        {evalSummary && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {(['en', 'hi', 'gu'] as const).map((lang) => {
-                const m = evalSummary.byLanguage[lang];
-                return (
-                  <div
-                    key={lang}
-                    className="rounded border border-slate-800 bg-[#0B111B] p-3 text-xs"
-                  >
-                    <div className="font-mono font-semibold text-cyan-400">
-                      {lang.toUpperCase()} ({m.count} samples)
-                    </div>
-                    <div className="mt-1.5 space-y-0.5 font-mono text-slate-300 tabular-nums">
-                      <div>P@1: {m.precisionAt1.toFixed(1)}%</div>
-                      <div>R@3: {m.recallAt3.toFixed(1)}%</div>
-                      <div>MRR: {m.mrr.toFixed(3)}</div>
-                      <div className="text-rose-400">
-                        Err: {m.incorrectMatchRate.toFixed(1)}%
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-              <div className="rounded border border-cyan-500/30 bg-[#0B111B] p-3 text-xs">
-                <div className="font-mono font-semibold text-emerald-400">
-                  OVERALL ({evalSummary.totalSamples})
-                </div>
-                <div className="mt-1.5 space-y-0.5 font-mono text-slate-200 tabular-nums">
-                  <div>P@1: {evalSummary.overall.precisionAt1.toFixed(1)}%</div>
-                  <div>R@3: {evalSummary.overall.recallAt3.toFixed(1)}%</div>
-                  <div>MRR: {evalSummary.overall.mrr.toFixed(3)}</div>
-                  <div className="text-rose-400">
-                    Err: {evalSummary.overall.incorrectMatchRate.toFixed(1)}%
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Incident Log */}
-        {incidents.length > 0 && (
-          <div className="border-t border-slate-800 pt-4">
-            <div className="mb-2 text-xs font-medium text-slate-300">
-              Stored Incident Log ({incidents.length})
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400">
-                    <th className="py-2 pr-3 font-medium">ID</th>
-                    <th className="py-2 pr-3 font-medium">Lang</th>
-                    <th className="py-2 pr-3 font-medium">Report</th>
-                    <th className="py-2 pr-3 font-medium">Top Candidate</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
-                    <th className="py-2 text-right font-medium">Provider</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {incidents.slice(0, 6).map((inc) => (
-                    <tr key={inc.id} className="hover:bg-slate-800/40">
-                      <td className="py-2 pr-3 font-mono text-cyan-400">{inc.id}</td>
-                      <td className="py-2 pr-3 font-mono uppercase text-slate-300">
-                        {inc.language}
-                      </td>
-                      <td className="py-2 pr-3 max-w-xs truncate text-slate-200">
-                        {inc.reportText}
-                      </td>
-                      <td className="py-2 pr-3 font-mono text-slate-300">
-                        {inc.candidates[0]?.nodeCode} ({((inc.candidates[0]?.similarityScore ?? 0) * 100).toFixed(0)}%)
-                      </td>
-                      <td className="py-2 pr-3 font-mono text-slate-300">
-                        {inc.confirmationStatus}
-                      </td>
-                      <td className="py-2 text-right font-mono text-slate-400">
-                        {inc.provider === 'param2_live' ? 'Param 2' : 'Lexical Baseline'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
+      </DisclosureSection>
     </div>
   );
 };

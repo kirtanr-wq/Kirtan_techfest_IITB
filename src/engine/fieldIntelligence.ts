@@ -1,3 +1,4 @@
+import { SUPPORTED_LANGUAGES } from './languages.ts';
 import type {
   EvaluationBenchmarkSample,
   FieldCandidateMatch,
@@ -5,6 +6,19 @@ import type {
   RetrievalEvaluationSummary,
   SupportedLanguage,
 } from './types.ts';
+
+/**
+ * 23-language Multilingual Evaluation Benchmark (all 22 Indian languages supported by Param 2 + English).
+ * Ground-truth native-script field reports mapped to real Navapur infrastructure nodes.
+ */
+export const ALL_23_LANGUAGE_BENCHMARK: EvaluationBenchmarkSample[] =
+  SUPPORTED_LANGUAGES.map((lang) => ({
+    id: `EVAL23-${lang.code.toUpperCase()}`,
+    language: lang.code,
+    reportText: lang.sampleReport,
+    expectedNodeId: lang.sampleExpectedNodeId,
+    categoryHint: lang.sampleCategoryHint,
+  }));
 
 /**
  * 18-sample Multilingual Evaluation Benchmark (6 EN, 6 HI, 6 GU)
@@ -304,6 +318,14 @@ export function buildNodeIndexingText(node: InfraNode): string {
   ].join(' | ');
 }
 
+/**
+ * Canonical rich semantic profile embedded by live BharatGen Param 2 (2048d) for fair cross-lingual
+ * retrieval across all 22 Indian languages + English without biasing toward only 2 Indic aliases.
+ */
+export function buildParam2NodeProfileText(node: InfraNode): string {
+  return `${node.name} (${node.code}, ${node.category} infrastructure). ${node.description} Key facility terms: ${node.multilingualAliases.en.join(', ')}.`;
+}
+
 export function rankCandidateNodesFromVectors(
   queryVector: number[],
   queryConcepts: string[],
@@ -340,7 +362,9 @@ export function computeRetrievalEvaluationMetrics(
   rankingsBySampleId: Map<string, FieldCandidateMatch[]>,
   provider: 'param2_live' | 'offline_lexical_baseline'
 ): RetrievalEvaluationSummary {
-  const languages: SupportedLanguage[] = ['en', 'hi', 'gu'];
+  const languages = Array.from(
+    new Set<SupportedLanguage>(samples.map((s) => s.language))
+  );
   const sampleResults = samples.map((s) => {
     const ranked = rankingsBySampleId.get(s.id) ?? [];
     const top1 = ranked[0]?.nodeId ?? '';
@@ -375,7 +399,7 @@ export function computeRetrievalEvaluationMetrics(
     };
   };
 
-  const byLanguage = {} as RetrievalEvaluationSummary['byLanguage'];
+  const byLanguage: RetrievalEvaluationSummary['byLanguage'] = {};
   for (const lang of languages) {
     byLanguage[lang] = summarize(sampleResults.filter((x) => x.language === lang));
   }

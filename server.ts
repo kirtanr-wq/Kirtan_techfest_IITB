@@ -4,22 +4,28 @@ import fs from 'fs';
 import path from 'path';
 import { createInitialCityNodes } from './src/engine/cityNetwork.ts';
 import {
+  ALL_23_LANGUAGE_BENCHMARK,
   MULTILINGUAL_BENCHMARK,
   buildNodeIndexingText,
+  buildParam2NodeProfileText,
   computeDeterministicLexicalVector,
   computeRetrievalEvaluationMetrics,
   rankCandidateNodesFromVectors,
 } from './src/engine/fieldIntelligence.ts';
+import { detectReportLanguage } from './src/engine/languages.ts';
 import type {
   FieldCandidateMatch,
   FieldIncidentRecord,
-  SupportedLanguage,
 } from './src/engine/types.ts';
 import {
   checkParam2LiveStatus,
   generateParam2Embeddings,
   getParam2Status,
 } from './server/param2Adapter.ts';
+import {
+  readSavedAuditReport,
+  runParam2MultilingualAudit,
+} from './server/multilingualAudit.ts';
 import {
   readStore,
   writeStore,
@@ -36,7 +42,7 @@ async function startServer() {
 
   const cityNodes = createInitialCityNodes();
 
-  // Precompute deterministic lexical vectors for baseline fallback
+  // Precompute deterministic lexical vectors for explicit offline fallback ONLY
   const lexicalNodeVectors = new Map<string, { vector: number[]; concepts: string[] }>();
   for (const node of cityNodes) {
     const lex = computeDeterministicLexicalVector(buildNodeIndexingText(node));
@@ -45,6 +51,46 @@ async function startServer() {
       concepts: lex.matchedConcepts,
     });
   }
+
+  // Cache genuine live Param 2 embeddings for the 24 static city nodes (keyed by endpoint + model).
+  // Never caches offline lexical vectors or failed API calls.
+  let cachedLiveNodeEmbeddings: {
+    cacheKey: string;
+    dimensions: number;
+    vectors: Map<string, { vector: number[]; concepts: string[] }>;
+  } | null = null;
+
+  const getOrFetchLiveCityNodeEmbeddings = async (
+    cacheKey: string
+  ): Promise<
+    | { ok: true; vectors: Map<string, { vector: number[]; concepts: string[] }> }
+    | { ok: false; error: string }
+  > => {
+    if (cachedLiveNodeEmbeddings && cachedLiveNodeEmbeddings.cacheKey === cacheKey) {
+      return { ok: true, vectors: cachedLiveNodeEmbeddings.vectors };
+    }
+    const nodeTexts = cityNodes.map((n) => buildParam2NodeProfileText(n));
+    const nodeResult = await generateParam2Embeddings(nodeTexts);
+    if (!nodeResult.success) {
+      return {
+        ok: false,
+        error: nodeResult.error ?? 'Failed to fetch live Param 2 node embeddings.',
+      };
+    }
+    const vectors = new Map<string, { vector: number[]; concepts: string[] }>();
+    cityNodes.forEach((n, idx) => {
+      vectors.set(n.id, {
+        vector: nodeResult.embeddings[idx],
+        concepts: lexicalNodeVectors.get(n.id)?.concepts ?? [],
+      });
+    });
+    cachedLiveNodeEmbeddings = {
+      cacheKey,
+      dimensions: nodeResult.dimensions,
+      vectors,
+    };
+    return { ok: true, vectors };
+  };
 
   // Health & Param 2 Status
   app.get('/api/health', (_req, res) => {
@@ -57,21 +103,26 @@ async function startServer() {
     res.json(status);
   });
 
-  // Multilingual Field Intelligence: Analyze report via Param 2 (or explicit offline baseline)
+  // Multilingual Field Intelligence: Analyze report in ANY of 22 Indian languages + English via live Param 2
   app.post('/api/field/analyze', async (req, res) => {
-    const body = req.body as { reportText?: unknown; language?: unknown };
-    const reportText = typeof body.reportText === 'string' ? body.reportText.trim() : '';
-    const language: SupportedLanguage =
-      body.language === 'hi' || body.language === 'gu' || body.language === 'en'
-        ? body.language
-        : 'en';
+    const body = req.body as {
+      reportText?: unknown;
+      previewOnly?: unknown;
+    };
+    const rawReportText = typeof body.reportText === 'string' ? body.reportText : '';
+    const trimmed = rawReportText.trim();
+    const previewOnly = body.previewOnly === true;
 
-    if (reportText.length < 3 || reportText.length > 1000) {
+    if (trimmed.length < 3 || trimmed.length > 1000) {
       res.status(400).json({
         error: 'Report text must be between 3 and 1000 characters.',
       });
       return;
     }
+
+    // Preserve the exact original Unicode text (punctuation, native scripts, mixed language)
+    const reportText = rawReportText.trim();
+    const detected = detectReportLanguage(reportText);
 
     const param2Status = getParam2Status();
     let provider: 'param2_live' | 'offline_lexical_baseline' = 'offline_lexical_baseline';
@@ -81,31 +132,34 @@ async function startServer() {
     let candidates: FieldCandidateMatch[] = [];
     let uncertainMatch = true;
 
-    if (param2Status.configured) {
-      const textsToEmbed = [reportText, ...cityNodes.map((n) => buildNodeIndexingText(n))];
-      const p2Result = await generateParam2Embeddings(textsToEmbed);
+    // Extract domain concept terms strictly for human-readable "why matched" explanations
+    const queryConcepts = computeDeterministicLexicalVector(reportText).matchedConcepts;
 
-      if (p2Result.success) {
+    if (param2Status.configured) {
+      const cacheKey = `${param2Status.endpointHost ?? ''}|${param2Status.modelId ?? ''}|v2-semantic`;
+      const [queryResult, nodeEmbeddingsResult] = await Promise.all([
+        generateParam2Embeddings([reportText]),
+        getOrFetchLiveCityNodeEmbeddings(cacheKey),
+      ]);
+
+      if (queryResult.success && nodeEmbeddingsResult.ok) {
         provider = 'param2_live';
         param2Available = true;
-        embeddingVector = p2Result.embeddings[0];
-        const liveNodeMap = new Map<string, { vector: number[]; concepts: string[] }>();
-        cityNodes.forEach((n, idx) => {
-          liveNodeMap.set(n.id, {
-            vector: p2Result.embeddings[idx + 1],
-            concepts: [],
-          });
-        });
+        embeddingVector = queryResult.embeddings[0];
         const ranked = rankCandidateNodesFromVectors(
           embeddingVector,
-          [],
+          queryConcepts,
           cityNodes,
-          liveNodeMap
+          nodeEmbeddingsResult.vectors
         );
         candidates = ranked.candidates;
-        uncertainMatch = ranked.uncertainMatch;
+        uncertainMatch = ranked.uncertainMatch || !detected.supported;
       } else {
-        param2Notice = p2Result.error;
+        param2Notice = !queryResult.success
+          ? queryResult.error
+          : nodeEmbeddingsResult.ok
+          ? undefined
+          : nodeEmbeddingsResult.error;
       }
     } else {
       param2Notice = param2Status.notice;
@@ -122,13 +176,23 @@ async function startServer() {
         lexicalNodeVectors
       );
       candidates = ranked.candidates;
-      uncertainMatch = ranked.uncertainMatch;
+      uncertainMatch = ranked.uncertainMatch || !detected.supported;
+    }
+
+    if (!detected.supported) {
+      const langNote = `Detected script (${detected.script}) is outside the 22 supported Indian languages + English; verify match carefully.`;
+      param2Notice = param2Notice ? `${param2Notice} ${langNote}` : langNote;
     }
 
     const record: FieldIncidentRecord = {
-      id: `INC-${Date.now().toString(36).toUpperCase()}`,
+      id: `${previewOnly ? 'DEMO' : 'INC'}-${Date.now().toString(36).toUpperCase()}`,
       reportText,
-      language,
+      language: detected.code,
+      detectedLanguageName: detected.name,
+      detectedScript: detected.script,
+      languageConfidence: detected.confidence,
+      isMixedLanguage: detected.isMixedLanguage,
+      languageSupported: detected.supported,
       timestamp: new Date().toISOString(),
       provider,
       param2Available,
@@ -142,9 +206,11 @@ async function startServer() {
       injectedIntoSimulation: false,
     };
 
-    const store = readStore();
-    store.incidents = [record, ...store.incidents].slice(0, 40);
-    writeStore(store);
+    if (!previewOnly) {
+      const store = readStore();
+      store.incidents = [record, ...store.incidents].slice(0, 40);
+      writeStore(store);
+    }
 
     res.json({ record });
   });
@@ -194,42 +260,44 @@ async function startServer() {
     res.json({ incidents: store.incidents });
   });
 
-  app.post('/api/field/evaluate', async (_req, res) => {
+  app.post('/api/field/evaluate', async (req, res) => {
+    const body = (req.body ?? {}) as { scope?: unknown };
+    const samples =
+      body.scope === 'core' ? MULTILINGUAL_BENCHMARK : ALL_23_LANGUAGE_BENCHMARK;
     const param2Status = getParam2Status();
     const rankingsBySampleId = new Map<string, FieldCandidateMatch[]>();
     let provider: 'param2_live' | 'offline_lexical_baseline' = 'offline_lexical_baseline';
     let notice: string | undefined = param2Status.notice;
 
     if (param2Status.configured) {
-      const texts = [
-        ...MULTILINGUAL_BENCHMARK.map((s) => s.reportText),
-        ...cityNodes.map((n) => buildNodeIndexingText(n)),
-      ];
-      const p2 = await generateParam2Embeddings(texts);
-      if (p2.success) {
+      const cacheKey = `${param2Status.endpointHost ?? ''}|${param2Status.modelId ?? ''}|v2-semantic`;
+      const [sampleResult, nodeEmbeddingsResult] = await Promise.all([
+        generateParam2Embeddings(samples.map((s) => s.reportText)),
+        getOrFetchLiveCityNodeEmbeddings(cacheKey),
+      ]);
+      if (sampleResult.success && nodeEmbeddingsResult.ok) {
         provider = 'param2_live';
         notice = undefined;
-        const liveNodeMap = new Map<string, { vector: number[]; concepts: string[] }>();
-        const offset = MULTILINGUAL_BENCHMARK.length;
-        cityNodes.forEach((n, idx) => {
-          liveNodeMap.set(n.id, { vector: p2.embeddings[offset + idx], concepts: [] });
-        });
-        MULTILINGUAL_BENCHMARK.forEach((sample, idx) => {
+        samples.forEach((sample, idx) => {
           const ranked = rankCandidateNodesFromVectors(
-            p2.embeddings[idx],
+            sampleResult.embeddings[idx],
             [],
             cityNodes,
-            liveNodeMap
+            nodeEmbeddingsResult.vectors
           );
           rankingsBySampleId.set(sample.id, ranked.candidates);
         });
       } else {
-        notice = p2.error;
+        notice = !sampleResult.success
+          ? sampleResult.error
+          : nodeEmbeddingsResult.ok
+          ? undefined
+          : nodeEmbeddingsResult.error;
       }
     }
 
     if (provider === 'offline_lexical_baseline') {
-      for (const sample of MULTILINGUAL_BENCHMARK) {
+      for (const sample of samples) {
         const lex = computeDeterministicLexicalVector(sample.reportText);
         const ranked = rankCandidateNodesFromVectors(
           lex.vector,
@@ -242,11 +310,35 @@ async function startServer() {
     }
 
     const summary = computeRetrievalEvaluationMetrics(
-      MULTILINGUAL_BENCHMARK,
+      samples,
       rankingsBySampleId,
       provider
     );
     res.json({ summary, notice });
+  });
+
+  // 23-Language BharatGen Param 2 Compatibility Audit (Phases 1-5)
+  app.get('/api/field/audit', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const report = readSavedAuditReport();
+    res.json({ report });
+  });
+
+  app.post('/api/field/audit/run', async (_req, res) => {
+    try {
+      const report = await runParam2MultilingualAudit({
+        fieldApiBaseUrl: `http://127.0.0.1:${PORT}`,
+        persist: true,
+      });
+      res.json({ report });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to execute live 23-language Param 2 audit.',
+      });
+    }
   });
 
   // Simulation History Persistence

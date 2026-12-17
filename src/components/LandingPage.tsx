@@ -137,7 +137,7 @@ export function LandingPage({ onEnterPlatform }: LandingPageProps) {
 
             <button
               type="button"
-              onClick={() => onEnterPlatform('overview')}
+              onClick={() => onEnterPlatform('twin')}
               className="font-tech inline-flex items-center gap-2 border border-[#292D25] bg-[#292D25] px-4 py-2 text-[11px] font-medium tracking-[0.12em] text-[#F5F3EB] uppercase transition-colors hover:bg-[#3A4035] whitespace-nowrap shrink-0"
             >
               ENTER PLATFORM
@@ -180,7 +180,7 @@ export function LandingPage({ onEnterPlatform }: LandingPageProps) {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  onEnterPlatform('overview');
+                  onEnterPlatform('twin');
                 }}
                 className="font-tech mt-1 inline-flex items-center justify-center gap-2 bg-[#292D25] px-4 py-2.5 text-[11px] font-medium tracking-[0.12em] text-[#F5F3EB] uppercase"
               >
@@ -211,7 +211,7 @@ export function LandingPage({ onEnterPlatform }: LandingPageProps) {
 
               <button
                 type="button"
-                onClick={() => onEnterPlatform('overview')}
+                onClick={() => onEnterPlatform('twin')}
                 className="font-tech inline-flex items-center gap-2 self-start border border-[#777B59] bg-[#777B59] px-5 py-2.5 text-xs font-medium tracking-[0.12em] text-[#FFFEFA] uppercase transition-colors hover:border-[#292D25] hover:bg-[#292D25] whitespace-nowrap shrink-0 sm:self-auto"
               >
                 OPEN WORKSPACE
@@ -286,7 +286,7 @@ export function LandingPage({ onEnterPlatform }: LandingPageProps) {
 
               <button
                 type="button"
-                onClick={() => onEnterPlatform('overview')}
+                onClick={() => onEnterPlatform('twin')}
                 className="font-tech inline-flex items-center gap-2.5 self-start border border-[#A7AC84] bg-[#777B59] px-6 py-3.5 text-xs font-medium tracking-[0.14em] text-[#FFFEFA] uppercase transition-colors hover:bg-[#8E936D] whitespace-nowrap shrink-0 sm:self-auto"
               >
                 ENTER PLATFORM

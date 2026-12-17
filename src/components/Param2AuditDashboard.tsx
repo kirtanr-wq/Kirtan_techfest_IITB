@@ -7,6 +7,11 @@ import {
   RefreshCw,
   XCircle,
 } from 'lucide-react';
+import {
+  formatFieldApiError,
+  readFieldApiResponse,
+} from '../engine/fieldIntelligence.ts';
+import type { Param2ErrorCode } from '../engine/types.ts';
 import type {
   LanguageAuditRecord,
   Param2MultilingualAuditReport,
@@ -54,19 +59,34 @@ export const Param2AuditDashboard: React.FC<Param2AuditDashboardProps> = ({
     setErrorMsg(null);
     try {
       const res = await fetch('/api/field/audit/run', { method: 'POST' });
-      const json = (await res.json()) as {
+      const parsed = await readFieldApiResponse<{
         report?: Param2MultilingualAuditReport;
         error?: string;
-      };
-      if (!res.ok || !json.report) {
+        errorCode?: Param2ErrorCode;
+      }>(res, '/api/field/audit/run');
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
+        return;
+      }
+      if (!parsed.data.report) {
         setErrorMsg(
-          json.error ?? 'Failed to execute live 23-language Param 2 audit.'
+          formatFieldApiError({
+            endpoint: '/api/field/audit/run',
+            status: res.status,
+            errorCode: 'invalid_response',
+            serverMessage: 'Audit response did not contain a report.',
+          })
         );
         return;
       }
-      setReport(json.report);
-    } catch {
-      setErrorMsg('Unable to reach backend /api/field/audit/run endpoint.');
+      setReport(parsed.data.report);
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/field/audit/run',
+          caughtError: err,
+        })
+      );
     } finally {
       setRunningLive(false);
     }

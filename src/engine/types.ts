@@ -432,6 +432,17 @@ export interface FieldCandidateMatch {
   matchedTerms: string[];
 }
 
+export type Param2ErrorCode =
+  | 'unconfigured'
+  | 'auth_failed'
+  | 'access_expired'
+  | 'timeout'
+  | 'http_4xx'
+  | 'http_5xx'
+  | 'invalid_response'
+  | 'network_unreachable'
+  | 'semantic_matching_failed';
+
 export interface FieldIncidentRecord {
   id: string;
   reportText: string;
@@ -444,6 +455,7 @@ export interface FieldIncidentRecord {
   timestamp: string;
   provider: 'param2_live' | 'offline_lexical_baseline';
   param2Available: boolean;
+  param2ErrorCode?: Param2ErrorCode;
   param2Notice?: string;
   embeddingDimensions: number;
   embeddingPreview: number[];

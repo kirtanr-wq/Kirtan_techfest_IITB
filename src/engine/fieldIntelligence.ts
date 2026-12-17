@@ -3,6 +3,7 @@ import type {
   EvaluationBenchmarkSample,
   FieldCandidateMatch,
   InfraNode,
+  Param2ErrorCode,
   RetrievalEvaluationSummary,
   SupportedLanguage,
 } from './types.ts';
@@ -332,8 +333,22 @@ export function rankCandidateNodesFromVectors(
   nodes: InfraNode[],
   nodeVectors: Map<string, { vector: number[]; concepts: string[] }>
 ): { candidates: FieldCandidateMatch[]; uncertainMatch: boolean } {
+  if (!Array.isArray(queryVector) || queryVector.length === 0) {
+    throw new Error('Semantic matching failed: query embedding vector is empty.');
+  }
+
   const scored: FieldCandidateMatch[] = nodes.map((node) => {
-    const ref = nodeVectors.get(node.id)!;
+    const ref = nodeVectors.get(node.id);
+    if (!ref || !Array.isArray(ref.vector) || ref.vector.length === 0) {
+      throw new Error(
+        `Semantic matching failed: missing reference embedding vector for node ${node.id}.`
+      );
+    }
+    if (ref.vector.length !== queryVector.length) {
+      throw new Error(
+        `Semantic matching failed: dimension mismatch for node ${node.id} (query ${queryVector.length}d vs reference ${ref.vector.length}d).`
+      );
+    }
     const sim = cosineSimilarity(queryVector, ref.vector);
     const sharedConcepts = queryConcepts.filter((c) => ref.concepts.includes(c));
     return {
@@ -355,6 +370,156 @@ export function rankCandidateNodesFromVectors(
     candidates: scored.slice(0, 5),
     uncertainMatch,
   };
+}
+
+export interface ApiErrorPayload {
+  error?: string;
+  errorCode?: Param2ErrorCode;
+}
+
+export function formatFieldApiError(params: {
+  endpoint: string;
+  status?: number;
+  errorCode?: Param2ErrorCode;
+  serverMessage?: string;
+  caughtError?: unknown;
+  nonJsonBody?: boolean;
+}): string {
+  const { endpoint, status, errorCode, serverMessage, caughtError, nonJsonBody } = params;
+  const detail = serverMessage ? ` (${serverMessage})` : '';
+
+  if (caughtError !== undefined) {
+    if (caughtError instanceof DOMException && caughtError.name === 'AbortError') {
+      return `API timeout while calling ${endpoint}: request exceeded client timeout.`;
+    }
+    if (caughtError instanceof Error) {
+      const lowerName = caughtError.name.toLowerCase();
+      const lowerMsg = caughtError.message.toLowerCase();
+      if (lowerName === 'aborterror' || lowerMsg.includes('timeout')) {
+        return `API timeout while calling ${endpoint}: ${caughtError.message}`;
+      }
+      if (
+        caughtError instanceof TypeError ||
+        lowerMsg.includes('failed to fetch') ||
+        lowerMsg.includes('networkerror') ||
+        lowerMsg.includes('load failed') ||
+        lowerMsg.includes('fetch')
+      ) {
+        return `Backend unavailable: could not connect to CASCADE server (${endpoint}). Verify the backend server is running.`;
+      }
+      return `Unexpected client error calling ${endpoint}: ${caughtError.message}`;
+    }
+    return `Backend unavailable: could not reach ${endpoint}.`;
+  }
+
+  switch (errorCode) {
+    case 'auth_failed':
+      return `Param 2 authentication failure${status ? ` (HTTP ${status})` : ''}: server API credentials were rejected${detail}.`;
+    case 'access_expired':
+      return `Param 2 API access expired or unavailable${status ? ` (HTTP ${status})` : ''}: the configured key or event access window is no longer active${detail}.`;
+    case 'timeout':
+      return `API timeout${status ? ` (HTTP ${status})` : ''}: Param 2 embedding endpoint did not respond in time${detail}.`;
+    case 'invalid_response':
+      return `Invalid embedding response${status ? ` (HTTP ${status})` : ''}: endpoint returned a malformed or mismatched embedding payload${detail}.`;
+    case 'semantic_matching_failed':
+      return `Semantic matching failure${status ? ` (HTTP ${status})` : ''}: could not score infrastructure candidates from embeddings${detail}.`;
+    case 'unconfigured':
+      return `Param 2 credentials are not configured on the server${detail}.`;
+    case 'network_unreachable':
+      return `Param 2 endpoint unreachable from backend${detail}.`;
+    case 'http_4xx':
+      return `HTTP ${status ?? 400} client error from ${endpoint}${detail}.`;
+    case 'http_5xx':
+      return `HTTP ${status ?? 500} server error from ${endpoint}${detail}.`;
+    default:
+      break;
+  }
+
+  if (nonJsonBody) {
+    if (status === 504 || status === 408) {
+      return `API timeout (HTTP ${status}): gateway timed out waiting for ${endpoint}.`;
+    }
+    if (status === 502 || status === 503) {
+      return `Backend unavailable (HTTP ${status}): CASCADE server or upstream gateway is unavailable at ${endpoint}.`;
+    }
+    if (status === 401) {
+      return `Param 2 authentication failure (HTTP 401) at ${endpoint}.`;
+    }
+    if (status === 403 || status === 410) {
+      return `Param 2 API access expired or unavailable (HTTP ${status}) at ${endpoint}.`;
+    }
+    if (status !== undefined && status >= 400 && status < 500) {
+      return `HTTP ${status} client error from ${endpoint} (non-JSON response).`;
+    }
+    if (status !== undefined && status >= 500) {
+      return `HTTP ${status} server error from ${endpoint} (non-JSON response).`;
+    }
+    return `Invalid embedding response: ${endpoint} returned a non-JSON payload.`;
+  }
+
+  if (status !== undefined) {
+    if (status === 401) {
+      return `Param 2 authentication failure (HTTP 401)${detail}.`;
+    }
+    if (status === 403 || status === 410) {
+      return `Param 2 API access expired or unavailable (HTTP ${status})${detail}.`;
+    }
+    if (status === 408 || status === 504) {
+      return `API timeout (HTTP ${status})${detail}.`;
+    }
+    if (status >= 400 && status < 500) {
+      return `HTTP ${status} client error from ${endpoint}${detail}.`;
+    }
+    if (status >= 500) {
+      return `HTTP ${status} server error from ${endpoint}${detail}.`;
+    }
+  }
+
+  return serverMessage ?? `Request to ${endpoint} failed.`;
+}
+
+export async function readFieldApiResponse<T extends ApiErrorPayload>(
+  res: Response,
+  endpoint: string
+): Promise<{ ok: true; data: T } | { ok: false; errorMessage: string; errorCode?: Param2ErrorCode }> {
+  const rawText = await res.text();
+  let parsed: T | null = null;
+  if (rawText.trim().length > 0) {
+    try {
+      const candidate = JSON.parse(rawText) as unknown;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsed = candidate as T;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!parsed) {
+    return {
+      ok: false,
+      errorMessage: formatFieldApiError({
+        endpoint,
+        status: res.status,
+        nonJsonBody: true,
+      }),
+    };
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      errorCode: parsed.errorCode,
+      errorMessage: formatFieldApiError({
+        endpoint,
+        status: res.status,
+        errorCode: parsed.errorCode,
+        serverMessage: parsed.error,
+      }),
+    };
+  }
+
+  return { ok: true, data: parsed };
 }
 
 export function computeRetrievalEvaluationMetrics(

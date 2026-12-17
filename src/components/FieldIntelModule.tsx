@@ -20,11 +20,16 @@ import {
   INDIAN_SCHEDULED_LANGUAGES,
   LANGUAGE_BY_CODE,
 } from '../engine/languages.ts';
+import {
+  formatFieldApiError,
+  readFieldApiResponse,
+} from '../engine/fieldIntelligence.ts';
 import type {
   FaultInjection,
   FieldIncidentRecord,
   InfraEdge,
   InfraNode,
+  Param2ErrorCode,
   RetrievalEvaluationSummary,
   SupportedLanguage,
 } from '../engine/types.ts';
@@ -75,11 +80,22 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
   const refreshParam2Status = async () => {
     try {
       const stRes = await fetch('/api/param2/status', { cache: 'no-store' });
-      if (stRes.ok) {
-        setParam2Status((await stRes.json()) as Param2Status);
+      const parsed = await readFieldApiResponse<Param2Status & { error?: string; errorCode?: Param2ErrorCode }>(
+        stRes,
+        '/api/param2/status'
+      );
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
+        return;
       }
-    } catch {
-      setErrorMsg('Unable to reach backend Param 2 status endpoint.');
+      setParam2Status(parsed.data);
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/param2/status',
+          caughtError: err,
+        })
+      );
     }
   };
 
@@ -91,18 +107,27 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
           fetch('/api/field/incidents', { cache: 'no-store' }),
         ]);
         let liveReady = false;
-        if (stRes.ok) {
-          const stData = (await stRes.json()) as Param2Status;
-          setParam2Status(stData);
-          liveReady = Boolean(stData.liveVerified && stData.status === 'ready');
+        const stParsed = await readFieldApiResponse<
+          Param2Status & { error?: string; errorCode?: Param2ErrorCode }
+        >(stRes, '/api/param2/status');
+        if (stParsed.ok) {
+          setParam2Status(stParsed.data);
+          liveReady = Boolean(
+            stParsed.data.liveVerified && stParsed.data.status === 'ready'
+          );
+        } else {
+          setErrorMsg(stParsed.errorMessage);
         }
-        if (incRes.ok) {
-          const data = (await incRes.json()) as {
-            incidents: FieldIncidentRecord[];
-          };
-          setIncidents(data.incidents);
-          if (data.incidents.length > 0) {
-            const latest = data.incidents[0];
+        const incParsed = await readFieldApiResponse<{
+          incidents?: FieldIncidentRecord[];
+          error?: string;
+          errorCode?: Param2ErrorCode;
+        }>(incRes, '/api/field/incidents');
+        if (incParsed.ok && Array.isArray(incParsed.data.incidents)) {
+          const fetchedIncidents = incParsed.data.incidents;
+          setIncidents(fetchedIncidents);
+          if (fetchedIncidents.length > 0) {
+            const latest = fetchedIncidents[0];
             if (!liveReady || latest.provider === 'param2_live') {
               setActiveRecord(latest);
               setSelectedConfirmNodeId(
@@ -111,8 +136,13 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
             }
           }
         }
-      } catch {
-        setErrorMsg('Unable to reach backend field intelligence endpoints.');
+      } catch (err) {
+        setErrorMsg(
+          formatFieldApiError({
+            endpoint: '/api/param2/status',
+            caughtError: err,
+          })
+        );
       }
     })();
   }, []);
@@ -197,25 +227,50 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reportText: cleaned }),
       });
-      const json = (await res.json()) as {
+      const parsed = await readFieldApiResponse<{
         record?: FieldIncidentRecord;
         error?: string;
-      };
-      if (!res.ok || !json.record) {
-        setErrorMsg(json.error ?? 'Failed to analyze field report.');
+        errorCode?: Param2ErrorCode;
+      }>(res, '/api/field/analyze');
+
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
         return;
       }
-      setActiveRecord(json.record);
-      setSelectedConfirmNodeId(json.record.candidates[0]?.nodeId ?? 'W-02');
-      setIncidents((prev) => [json.record!, ...prev]);
+
+      const record = parsed.data.record;
       if (
-        (json.record.provider === 'param2_live') !==
+        !record ||
+        !Array.isArray(record.candidates) ||
+        typeof record.embeddingDimensions !== 'number'
+      ) {
+        setErrorMsg(
+          formatFieldApiError({
+            endpoint: '/api/field/analyze',
+            status: res.status,
+            errorCode: 'invalid_response',
+            serverMessage: 'Missing record or candidate vectors in response payload.',
+          })
+        );
+        return;
+      }
+
+      setActiveRecord(record);
+      setSelectedConfirmNodeId(record.candidates[0]?.nodeId ?? 'W-02');
+      setIncidents((prev) => [record, ...prev]);
+      if (
+        (record.provider === 'param2_live') !==
         Boolean(param2Status?.liveVerified)
       ) {
         void refreshParam2Status();
       }
-    } catch {
-      setErrorMsg('Network error submitting report to Param 2 adapter.');
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/field/analyze',
+          caughtError: err,
+        })
+      );
     } finally {
       setAnalyzing(false);
     }
@@ -239,26 +294,46 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
           injectedIntoSimulation: injectSim,
         }),
       });
-      const json = (await res.json()) as {
+      const parsed = await readFieldApiResponse<{
         record?: FieldIncidentRecord;
         error?: string;
-      };
-      if (!res.ok || !json.record) {
-        setErrorMsg(json.error ?? 'Failed to save confirmation.');
+        errorCode?: Param2ErrorCode;
+      }>(res, '/api/field/confirm');
+
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
         return;
       }
-      setActiveRecord(json.record);
+      if (!parsed.data.record) {
+        setErrorMsg(
+          formatFieldApiError({
+            endpoint: '/api/field/confirm',
+            status: res.status,
+            errorCode: 'invalid_response',
+            serverMessage: 'Confirmation response did not contain a valid incident record.',
+          })
+        );
+        return;
+      }
+
+      const confirmedRecord = parsed.data.record;
+      setActiveRecord(confirmedRecord);
       setIncidents((prev) =>
-        prev.map((item) => (item.id === json.record!.id ? json.record! : item))
+        prev.map((item) => (item.id === confirmedRecord.id ? confirmedRecord : item))
       );
-      if (status === 'CONFIRMED' && injectSim && json.record.confirmedNodeId) {
+      if (status === 'CONFIRMED' && injectSim && confirmedRecord.confirmedNodeId) {
         onInjectConfirmedFault(
-          json.record.confirmedNodeId,
-          `Field Report (${json.record.language.toUpperCase()}): ${json.record.reportText.slice(0, 48)}`
+          confirmedRecord.confirmedNodeId,
+          `Field Report (${confirmedRecord.language.toUpperCase()}): ${confirmedRecord.reportText.slice(0, 48)}`
         );
       }
-    } catch {
-      setErrorMsg('Failed to persist human confirmation.');
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/field/confirm',
+          caughtError: err,
+        })
+      );
     } finally {
       setConfirming(false);
     }
@@ -273,19 +348,37 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope: 'all23' }),
       });
-      const json = (await res.json()) as {
+      const parsed = await readFieldApiResponse<{
         summary?: RetrievalEvaluationSummary;
         notice?: string;
         error?: string;
-      };
-      if (!res.ok || !json.summary) {
-        setErrorMsg(json.error ?? 'Evaluation failed.');
+        errorCode?: Param2ErrorCode;
+      }>(res, '/api/field/evaluate');
+
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
         return;
       }
-      setEvalSummary(json.summary);
-      setEvalNotice(json.notice ?? null);
-    } catch {
-      setErrorMsg('Failed to execute retrieval benchmark.');
+      if (!parsed.data.summary) {
+        setErrorMsg(
+          formatFieldApiError({
+            endpoint: '/api/field/evaluate',
+            status: res.status,
+            errorCode: 'invalid_response',
+            serverMessage: 'Evaluation response did not contain summary metrics.',
+          })
+        );
+        return;
+      }
+      setEvalSummary(parsed.data.summary);
+      setEvalNotice(parsed.data.notice ?? null);
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/field/evaluate',
+          caughtError: err,
+        })
+      );
     } finally {
       setEvaluating(false);
     }
@@ -376,9 +469,17 @@ export const FieldIntelModule: React.FC<FieldIntelModuleProps> = ({
                   ? 'Checking Param 2...'
                   : isParam2Live
                   ? `Live BharatGen Param 2 Embeddings · ${param2Status.modelId ?? 'param2-embedding'}`
+                  : param2Status.errorCode === 'auth_failed'
+                  ? 'Param 2 Auth Failed · Offline Lexical Fallback'
+                  : param2Status.errorCode === 'access_expired'
+                  ? 'Param 2 Access Expired · Offline Lexical Fallback'
+                  : param2Status.errorCode === 'timeout'
+                  ? 'Param 2 Timeout · Offline Lexical Fallback'
+                  : param2Status.errorCode === 'invalid_response'
+                  ? 'Param 2 Invalid Response · Offline Lexical Fallback'
                   : param2Status.status === 'degraded'
                   ? 'Param 2 Unreachable · Offline Lexical Fallback'
-                  : 'Offline Lexical Fallback (Not Live AI)'}
+                  : 'Param 2 Unconfigured · Offline Lexical Fallback'}
               </span>
               <button
                 type="button"

@@ -1946,6 +1946,185 @@ test('PARAM 2 MULTILINGUAL AUDIT — Corpus covers all 23 languages x 7 concepts
   }
 });
 
+test('PARAM 2 DIAGNOSTIC ERROR HANDLING — Distinguishes backend unavailable, auth failure, expired access, timeout, HTTP 4xx/5xx, invalid embedding response, and semantic matching failures', async () => {
+  const { classifyParam2HttpError } = await import('../server/param2Adapter.ts');
+  const { formatFieldApiError, readFieldApiResponse } = await import(
+    '../src/engine/fieldIntelligence.ts'
+  );
+
+  assert.equal(classifyParam2HttpError(401, 'Invalid API key'), 'auth_failed');
+  assert.equal(classifyParam2HttpError(401, 'API key expired'), 'access_expired');
+  assert.equal(classifyParam2HttpError(403, 'Access window ended'), 'access_expired');
+  assert.equal(classifyParam2HttpError(410, 'Endpoint retired'), 'access_expired');
+  assert.equal(classifyParam2HttpError(504, 'Gateway timeout'), 'timeout');
+  assert.equal(classifyParam2HttpError(422, 'Bad input'), 'http_4xx');
+  assert.equal(classifyParam2HttpError(502, 'Bad gateway'), 'http_5xx');
+
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      caughtError: new TypeError('Failed to fetch'),
+    }),
+    /Backend unavailable/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 401,
+      errorCode: 'auth_failed',
+    }),
+    /Param 2 authentication failure/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 403,
+      errorCode: 'access_expired',
+    }),
+    /Param 2 API access expired or unavailable/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 504,
+      errorCode: 'timeout',
+    }),
+    /API timeout/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 400,
+      errorCode: 'http_4xx',
+    }),
+    /HTTP 400 client error/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 500,
+      errorCode: 'http_5xx',
+    }),
+    /HTTP 500 server error/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 502,
+      errorCode: 'invalid_response',
+    }),
+    /Invalid embedding response/
+  );
+  assert.match(
+    formatFieldApiError({
+      endpoint: '/api/field/analyze',
+      status: 500,
+      errorCode: 'semantic_matching_failed',
+    }),
+    /Semantic matching failure/
+  );
+
+  // Non-JSON 502 gateway page must NOT be reported as a generic network error
+  const htmlBadGateway = new Response('<html><body>502 Bad Gateway</body></html>', {
+    status: 502,
+    headers: { 'Content-Type': 'text/html' },
+  });
+  const parsed502 = await readFieldApiResponse(htmlBadGateway, '/api/field/analyze');
+  assert.equal(parsed502.ok, false);
+  if (!parsed502.ok) {
+    assert.match(parsed502.errorMessage, /Backend unavailable \(HTTP 502\)/);
+  }
+
+  // Semantic matching vector validation throws a descriptive error instead of TypeError
+  assert.throws(
+    () => rankCandidateNodesFromVectors([0.5, 0.5], [], nodes, new Map()),
+    /Semantic matching failed: missing reference embedding vector/
+  );
+});
+
+test('VERCEL SERVERLESS ADAPTER — Handles /api/* routes, vercel.json rewrite paths, JSON errors, and ephemeral store safely', async () => {
+  const http = await import('node:http');
+  const { default: vercelHandler } = await import('../api/index.ts');
+
+  const server = http.createServer((req, res) => {
+    void vercelHandler(req, res);
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    // 1. Rewritten /api/health via vercel.json (?__api_path=health)
+    const healthRes = await fetch(`${base}/api/index?__api_path=health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as { ok: boolean; service: string };
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.service, 'cascade-v2');
+
+    // 2. Direct /api/param2/status returns structured JSON
+    const statusRes = await fetch(`${base}/api/param2/status`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      configured: boolean;
+      status: string;
+    };
+    assert.equal(typeof statusJson.configured, 'boolean');
+    assert.ok(['ready', 'degraded', 'pending_configuration'].includes(statusJson.status));
+
+    // 3. Rewritten POST /api/field/analyze reaches backend and returns structured JSON
+    const analyzeRes = await fetch(`${base}/api/index?__api_path=field/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reportText: 'Water pumping station near civil hospital lost power.',
+        previewOnly: true,
+      }),
+    });
+    assert.equal(analyzeRes.status, 200);
+    const analyzeJson = (await analyzeRes.json()) as {
+      record?: { candidates: Array<{ nodeId: string }>; provider: string };
+    };
+    assert.ok(analyzeJson.record);
+    assert.ok(analyzeJson.record.candidates.length >= 3);
+
+    // 4. Rewritten POST /api/field/evaluate reaches backend
+    const evalRes = await fetch(`${base}/api/index?__api_path=field/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'core' }),
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = (await evalRes.json()) as {
+      summary?: { totalSamples: number };
+    };
+    assert.equal(evalJson.summary?.totalSamples, 18);
+
+    // 5. Rewritten GET /api/field/audit returns persisted 23-language report
+    const auditRes = await fetch(`${base}/api/index?__api_path=field/audit`);
+    assert.equal(auditRes.status, 200);
+    const auditJson = (await auditRes.json()) as {
+      report?: { overall?: { totalLanguagesTested: number } } | null;
+    };
+    assert.equal(auditJson.report?.overall?.totalLanguagesTested, 23);
+
+    // 6. Unknown /api/* route returns structured JSON 404 (never SPA HTML)
+    const missingRes = await fetch(`${base}/api/index?__api_path=does-not-exist`);
+    assert.equal(missingRes.status, 404);
+    const missingJson = (await missingRes.json()) as { error?: string; errorCode?: string };
+    assert.equal(missingJson.errorCode, 'http_4xx');
+    assert.match(missingJson.error ?? '', /API route not found/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+
 
 
 

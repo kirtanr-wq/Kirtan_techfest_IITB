@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import {
   createInitialCityEdges,
@@ -34,6 +35,10 @@ export const AUDIT_REPORT_JSON_PATH = path.resolve(
 export const AUDIT_REPORT_MD_PATH = path.resolve(
   process.cwd(),
   'docs/PARAM2_MULTILINGUAL_AUDIT_REPORT.md'
+);
+const TMP_AUDIT_REPORT_JSON_PATH = path.resolve(
+  os.tmpdir(),
+  'param2-multilingual-audit.json'
 );
 
 export const AUDIT_CONCEPTS: ReadonlyArray<AuditConceptDefinition> = [
@@ -710,9 +715,24 @@ export interface RunAuditOptions {
 
 export function readSavedAuditReport(): Param2MultilingualAuditReport | null {
   try {
-    if (!fs.existsSync(AUDIT_REPORT_JSON_PATH)) return null;
-    const raw = fs.readFileSync(AUDIT_REPORT_JSON_PATH, 'utf-8');
-    return JSON.parse(raw) as Param2MultilingualAuditReport;
+    const isServerless = Boolean(
+      process.env.VERCEL ||
+        process.env.VERCEL_ENV ||
+        process.env.AWS_LAMBDA_FUNCTION_NAME
+    );
+    if (isServerless && fs.existsSync(TMP_AUDIT_REPORT_JSON_PATH)) {
+      const tmpRaw = fs.readFileSync(TMP_AUDIT_REPORT_JSON_PATH, 'utf-8');
+      return JSON.parse(tmpRaw) as Param2MultilingualAuditReport;
+    }
+    if (fs.existsSync(AUDIT_REPORT_JSON_PATH)) {
+      const raw = fs.readFileSync(AUDIT_REPORT_JSON_PATH, 'utf-8');
+      return JSON.parse(raw) as Param2MultilingualAuditReport;
+    }
+    if (fs.existsSync(TMP_AUDIT_REPORT_JSON_PATH)) {
+      const tmpRaw = fs.readFileSync(TMP_AUDIT_REPORT_JSON_PATH, 'utf-8');
+      return JSON.parse(tmpRaw) as Param2MultilingualAuditReport;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1456,18 +1476,28 @@ export async function runParam2MultilingualAudit(
   };
 
   if (persist) {
-    fs.mkdirSync(path.dirname(AUDIT_REPORT_JSON_PATH), { recursive: true });
-    fs.writeFileSync(
-      AUDIT_REPORT_JSON_PATH,
-      JSON.stringify(report, null, 2),
-      'utf-8'
-    );
-    fs.mkdirSync(path.dirname(AUDIT_REPORT_MD_PATH), { recursive: true });
-    fs.writeFileSync(
-      AUDIT_REPORT_MD_PATH,
-      formatAuditReportMarkdown(report),
-      'utf-8'
-    );
+    const serialized = JSON.stringify(report, null, 2);
+    try {
+      fs.mkdirSync(path.dirname(AUDIT_REPORT_JSON_PATH), { recursive: true });
+      fs.writeFileSync(AUDIT_REPORT_JSON_PATH, serialized, 'utf-8');
+      fs.mkdirSync(path.dirname(AUDIT_REPORT_MD_PATH), { recursive: true });
+      fs.writeFileSync(
+        AUDIT_REPORT_MD_PATH,
+        formatAuditReportMarkdown(report),
+        'utf-8'
+      );
+    } catch {
+      try {
+        fs.writeFileSync(TMP_AUDIT_REPORT_JSON_PATH, serialized, 'utf-8');
+        console.warn(
+          '[multilingualAudit] Project filesystem is read-only; saved audit JSON to ephemeral /tmp.'
+        );
+      } catch {
+        console.warn(
+          '[multilingualAudit] Could not persist audit report to disk; returning report in memory only.'
+        );
+      }
+    }
   }
 
   return report;

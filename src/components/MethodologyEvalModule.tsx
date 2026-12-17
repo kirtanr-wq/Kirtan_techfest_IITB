@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import type { RetrievalEvaluationSummary } from '../engine/types.ts';
+import {
+  formatFieldApiError,
+  readFieldApiResponse,
+} from '../engine/fieldIntelligence.ts';
+import type {
+  Param2ErrorCode,
+  RetrievalEvaluationSummary,
+} from '../engine/types.ts';
 import {
   demoHighlightClass,
   PageDemoBar,
@@ -35,17 +42,34 @@ export const MethodologyEvalModule: React.FC<MethodologyEvalModuleProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope: 'all23' }),
       });
-      const json = (await res.json()) as {
+      const parsed = await readFieldApiResponse<{
         summary?: RetrievalEvaluationSummary;
         error?: string;
-      };
-      if (!res.ok || !json.summary) {
-        setErrorMsg(json.error ?? 'Failed to execute retrieval evaluation.');
+        errorCode?: Param2ErrorCode;
+      }>(res, '/api/field/evaluate');
+      if (!parsed.ok) {
+        setErrorMsg(parsed.errorMessage);
         return;
       }
-      setEvalSummary(json.summary);
-    } catch {
-      setErrorMsg('Unable to reach backend retrieval evaluation endpoint.');
+      if (!parsed.data.summary) {
+        setErrorMsg(
+          formatFieldApiError({
+            endpoint: '/api/field/evaluate',
+            status: res.status,
+            errorCode: 'invalid_response',
+            serverMessage: 'Missing evaluation summary in response payload.',
+          })
+        );
+        return;
+      }
+      setEvalSummary(parsed.data.summary);
+    } catch (err) {
+      setErrorMsg(
+        formatFieldApiError({
+          endpoint: '/api/field/evaluate',
+          caughtError: err,
+        })
+      );
     } finally {
       setEvaluating(false);
     }
